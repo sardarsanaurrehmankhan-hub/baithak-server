@@ -1,9 +1,0 @@
-Ludo Classic 1v1: 60 synchronized actions, chat + audio relay
-Ludo Classic 4 players: 60 synchronized actions, chat + audio relay
-Ludo Quick 1v1: 60 synchronized actions, chat + audio relay
-Ludo Quick 4 players: 60 synchronized actions, chat + audio relay
-Jackaroo 1v1: 60 synchronized actions, chat + audio relay
-Jackaroo 2v2: 60 synchronized actions, chat + audio relay
-Checkers 1v1: 43 synchronized actions, chat + audio relay
-Chess 1v1: 60 synchronized actions, chat + audio relay
-PASS: 8 modes; 463 actions; wrong-room and legal-move checks

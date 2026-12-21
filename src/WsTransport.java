@@ -52,9 +52,10 @@ final class WsTransport extends Socket {
    s.setSoTimeout(0);return new WsTransport(s,in,out,true);
   }catch(IOException|RuntimeException e){try{s.close();}catch(IOException ignored){}throw e;}
  }
- static WsTransport accept(Socket s)throws IOException{
+ static WsTransport accept(Socket s,OnlineRoomServer server)throws IOException{
   InputStream in=new BufferedInputStream(s.getInputStream());OutputStream out=s.getOutputStream();
   String req=line(in);Map<String,String> h=headers(in);String[] parts=req.split(" ");
+  if(parts.length==3&&ApprovalHttp.handle(parts[0],parts[1],h,in,out,server))return null;
   if(parts.length!=3||!parts[0].equals("GET")){http(out,"HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");return null;}
   if(parts[1].equals("/healthz")||parts[1].equals("/")){String body="{\"service\":\"Baithak\",\"status\":\"ready\"}";http(out,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: "+body.length()+"\r\n\r\n"+body);return null;}
   String key=h.get("sec-websocket-key");

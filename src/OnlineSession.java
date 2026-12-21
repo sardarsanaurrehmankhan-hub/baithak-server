@@ -5,8 +5,8 @@ import java.util.*;
 import java.util.concurrent.*;
 /** Network input is queued; game views consume it only between animations. */
 final class OnlineSession implements Closeable {
- interface Listener{void changed();void start();void voice(int seat,byte[] bytes);}
- final Listener listener;final String endpoint,joinCode,name;final int requested;
+ interface Listener{void changed();void start();void voice(int seat,byte[] bytes);default void message(String text){}}
+ final Listener listener;final String endpoint,joinCode,name,credential;final int requested;
  final ConcurrentLinkedQueue<Event> actions=new ConcurrentLinkedQueue<>();
  final ArrayList<String> chat=new ArrayList<>();final String[] players={"Gold","Green","Blue","Red"};
  final boolean[] occupied=new boolean[4];
@@ -14,10 +14,12 @@ final class OnlineSession implements Closeable {
  volatile String code="",problem="",result="";volatile int mode=-1,seat=-1,leaver=-1;
  volatile long seed;volatile boolean pending,started,closed,ended;volatile Socket socket;int sequence;
  static final class Event{final int seat;final String command;Event(int s,String c){seat=s;command=c;}}
- OnlineSession(String endpoint,int mode,String join,String name,Listener l){this.endpoint=endpoint;requested=mode;joinCode=join;this.name=OnlineWire.name(name);listener=l;}
+ OnlineSession(String endpoint,int mode,String join,String name,Listener l){this(endpoint,mode,join,name,"",l);}
+ OnlineSession(String endpoint,int mode,String join,String name,String credential,Listener l){this.credential=credential;this.endpoint=endpoint;requested=mode;joinCode=join;this.name=OnlineWire.name(name);listener=l;}
  void connect(){Thread t=new Thread(()->run(),"baithak-online");t.setDaemon(true);t.start();}
  void run(){
   try{Socket s=OnlineWire.connect(endpoint);socket=s;if(closed){s.close();return;}s.setSoTimeout(20000);
+   if(!credential.isEmpty()){String status=PlayerIdentity.authenticate(s,credential,name);if(!status.equals("APPROVED"))throw new IOException(status.equals("PENDING")?"Approval pending — contact admin":status.equals("REJECTED")?"Registration rejected by admin":status.equals("BLOCKED")?"Access blocked by admin":"Access not approved");}
    BufferedWriter out=OnlineWire.writer(s);out.write((joinCode.isEmpty()?"CREATE|"+requested:"JOIN|"+joinCode)+"|"+name);out.newLine();out.flush();
    Thread writer=new Thread(()->{try{while(!closed){String x=sends.poll(s instanceof WsTransport?25:1,TimeUnit.SECONDS);if(x==null&&s instanceof WsTransport)x="PING|";if(x!=null){out.write(x);out.newLine();out.flush();}}}catch(Exception ex){if(!closed)fail("Connection lost");}},"baithak-out");writer.setDaemon(true);writer.start();
    Reader in=OnlineWire.reader(s);String l;while(!closed&&(l=OnlineWire.read(in))!=null){
@@ -26,7 +28,7 @@ final class OnlineSession implements Closeable {
      case "ROSTER":synchronized(this){Arrays.fill(occupied,false);for(int i=1;i+1<f.length;i+=2){int k=Integer.parseInt(f[i]);players[k]=f[i+1];occupied[k]=true;}}break;
      case "START":seed=Long.parseLong(f[1]);started=true;listener.start();break;
      case "ACTION":int q=Integer.parseInt(f[1]);if(q!=sequence+1)throw new IOException("Action sequence error");sequence=q;actions.add(new Event(Integer.parseInt(f[2]),f[3]));break;
-     case "CHAT":synchronized(chat){chat.add(player(Integer.parseInt(f[1]))+": "+f[2]);if(chat.size()>80)chat.remove(0);}break;
+     case "CHAT":String message=player(Integer.parseInt(f[1]))+": "+f[2];synchronized(chat){chat.add(message);if(chat.size()>80)chat.remove(0);}listener.message(message);break;
      case "VOICE":listener.voice(Integer.parseInt(f[1]),OnlineWire.unb64(f[2]));continue;
      case "END":leaver=Integer.parseInt(f[1]);result=f[2];ended=true;pending=false;break;
      case "ERROR":fail(f[1]);return;
