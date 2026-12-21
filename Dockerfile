@@ -1,7 +1,7 @@
 FROM eclipse-temurin:21-jdk AS build
 WORKDIR /build
 COPY src/ src/
-RUN mkdir out && javac --release 8 -d out src/Game.java src/ChessGame.java src/LudoGame.java src/JackarooGame.java src/WsTransport.java src/OnlineWire.java src/OnlineEngine.java src/OnlineRoomServer.java src/OnlineSession.java && jar --create --file server.jar --main-class pk.baithak.OnlineRoomServer -C out .
+RUN mkdir out && javac --release 8 -d out src/Game.java src/ChessGame.java src/LudoGame.java src/JackarooGame.java src/WsTransport.java src/OnlineWire.java src/OnlineEngine.java src/OnlineRoomServer.java src/OnlineSession.java src/ApprovalStore.java src/ApprovalHttp.java src/PlayerIdentity.java && jar --create --file server.jar --main-class pk.baithak.OnlineRoomServer -C out .
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app

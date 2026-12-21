@@ -1,0 +1,1 @@
+PASS: HTTPS mobile panel; pending registration; unauthenticated and legacy denial; approval; no room-code bypass; duplicate prevention; live block/disconnect; rejection; durable approval across restart; reapply after removal; no raw token or chat in server storage.

@@ -1,0 +1,1 @@
+PASS: HTTPS database adapter contract, secret header, approval and block survive remote state reload (mock database).
