@@ -12,16 +12,24 @@ final class ApprovalStore {
  static final String PENDING="PENDING", APPROVED="APPROVED", REJECTED="REJECTED", BLOCKED="BLOCKED", REMOVED="REMOVED";
  static final int MAX=500;
  static class Member {
-  final String id,name,status;final long created;
-  Member(String id,String name,String status,long created){this.id=id;this.name=name;this.status=status;this.created=created;}
+  final String id,name,status,photo;final long created;
+  Member(String id,String name,String status,long created){this(id,name,status,created,"");}
+  Member(String id,String name,String status,long created,String photo){this.id=id;this.name=name;this.status=status;this.created=created;this.photo=photo;}
  }
  interface Backend {byte[] load()throws IOException;void save(byte[] data)throws IOException;}
  final Backend backend;final byte[] adminDigest;
- private Map<String,Member> members;private boolean healthy=true;
+ static final class VoiceRoom {
+  final String code,owner,name;final boolean locked;
+  VoiceRoom(String code,String owner,String name){this(code,owner,name,false);}
+  VoiceRoom(String code,String owner,String name,boolean locked){this.code=code;this.owner=owner;this.name=name;this.locked=locked;}
+ }
+ private Map<String,Member> members;
+ private Map<String,VoiceRoom> voiceRooms;
+ private boolean healthy=true;
  private long rateStart;private int requests;
  ApprovalStore(Backend b,String adminPassword)throws IOException{
   if(adminPassword==null||adminPassword.length()<32)throw new IOException("Set BAITHAK_ADMIN_KEY to at least 32 random characters");
-  backend=b;adminDigest=digest(adminPassword);members=decode(b.load());
+  backend=b;adminDigest=digest(adminPassword);loadSnapshot(b.load());
  }
  static byte[] digest(String s){try{return MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8));}catch(GeneralSecurityException e){throw new IllegalStateException(e);}}
  static String hex(byte[] a){StringBuilder b=new StringBuilder(a.length*2);char[] digits="0123456789abcdef".toCharArray();for(byte x:a){b.append(digits[(x&255)>>4]);b.append(digits[x&15]);}return b.toString();}
@@ -44,21 +52,65 @@ final class ApprovalStore {
  synchronized void change(String id,String status)throws IOException{
   recover();if(!validId(id)||!validStatus(status)||PENDING.equals(status))throw new IOException("Invalid member action");
   Member m=members.get(id);if(m==null)throw new IOException("Member not found");
-  Map<String,Member> next=new LinkedHashMap<>(members);next.put(id,new Member(id,m.name,status,m.created));commit(next);
+  Map<String,Member> next=new LinkedHashMap<>(members);next.put(id,new Member(id,m.name,status,m.created,m.photo));commit(next);
  }
- void recover()throws IOException{if(!healthy){members=decode(backend.load());healthy=true;}}
- void commit(Map<String,Member> next)throws IOException{try{backend.save(encode(next));members=next;}catch(IOException ex){healthy=false;throw ex;}}
+ void recover()throws IOException{if(!healthy){loadSnapshot(backend.load());healthy=true;}}
+ void loadSnapshot(byte[] data)throws IOException{
+  Map<String,Member> m=decode(data);
+  LinkedHashMap<String,VoiceRoom> r=new LinkedHashMap<>();Set<String> owners=new HashSet<>();
+  for(String line:new String(data,StandardCharsets.UTF_8).split("\n"))if(line.startsWith("ROOM\t")){
+   String[] f=line.split("\t",-1);
+   if((f.length!=4&&f.length!=5)||f.length==5&&!f[4].matches("[01]")||!f[1].matches("[A-Z2-9]{9}")||!validId(f[2])||!m.containsKey(f[2])||!owners.add(f[2])||r.containsKey(f[1]))throw new IOException("Invalid voice room metadata");
+   String name=OnlineWire.text(new String(unhex(f[3]),StandardCharsets.UTF_8),32);
+   if(name.isEmpty())throw new IOException("Invalid voice room name");
+   r.put(f[1],new VoiceRoom(f[1],f[2],name,f.length==5&&f[4].equals("1")));
+  }
+  if(r.size()>100)throw new IOException("Too many stored voice rooms");
+  members=m;voiceRooms=r;
+ }
+ synchronized VoiceRoom ownRoom(String owner)throws IOException{recover();for(VoiceRoom r:voiceRooms.values())if(r.owner.equals(owner))return r;return null;}
+ synchronized VoiceRoom voiceRoom(String code)throws IOException{recover();VoiceRoom r=voiceRooms.get(code);return r!=null&&approved(r.owner)?r:null;}
+ synchronized VoiceRoom createVoiceRoom(String owner,String name)throws IOException{
+  recover();if(!approved(owner))throw new IOException("Access not approved");
+  VoiceRoom old=ownRoom(owner);if(old!=null)return old;
+  if(voiceRooms.size()>=100)throw new IOException("Voice room limit reached");
+  name=OnlineWire.text(name,32);if(name.isEmpty())throw new IOException("Choose a room name");
+  String code;SecureRandom random=new SecureRandom();do{code=OnlineWire.code(random);}while(voiceRooms.containsKey(code));
+  VoiceRoom r=new VoiceRoom(code,owner,name);Map<String,VoiceRoom> next=new LinkedHashMap<>(voiceRooms);next.put(code,r);commitAll(members,next);return r;
+ }
+ synchronized VoiceRoom lockVoiceRoom(String owner,String code,boolean locked)throws IOException{
+  recover();VoiceRoom room=voiceRooms.get(code);if(room==null||!room.owner.equals(owner)||!approved(owner))throw new IOException("Only the room owner can lock or unlock");
+  VoiceRoom updated=new VoiceRoom(room.code,room.owner,room.name,locked);Map<String,VoiceRoom> next=new LinkedHashMap<>(voiceRooms);next.put(code,updated);commitAll(members,next);return updated;
+ }
+ synchronized Member updateProfile(String id,String name,String photo)throws IOException{
+  recover();Member m=members.get(id);if(!approved(id)||m==null)throw new IOException("Approved account required");
+  name=OnlineWire.text(name,18);if(name.isEmpty()||!OnlineWire.validPhoto(photo))throw new IOException("Invalid name or profile picture");
+  Member updated=new Member(id,name,m.status,m.created,photo);Map<String,Member> next=new LinkedHashMap<>(members);next.put(id,updated);commit(next);return updated;
+ }
+ synchronized void deleteVoiceRoom(String owner,String code)throws IOException{
+  recover();VoiceRoom r=voiceRooms.get(code);if(r==null||!r.owner.equals(owner)||!approved(owner))throw new IOException("Only the room owner can delete it");
+  Map<String,VoiceRoom> next=new LinkedHashMap<>(voiceRooms);next.remove(code);commitAll(members,next);
+ }
+ 
+ void commit(Map<String,Member> next)throws IOException{commitAll(next,voiceRooms);}
+ void commitAll(Map<String,Member> next,Map<String,VoiceRoom> rooms)throws IOException{
+  StringBuilder data=new StringBuilder(new String(encode(next),StandardCharsets.UTF_8));
+  for(VoiceRoom r:rooms.values())data.append("ROOM\t").append(r.code).append('\t').append(r.owner).append('\t').append(hex(r.name.getBytes(StandardCharsets.UTF_8))).append('\t').append(r.locked?"1":"0").append('\n');
+  byte[] bytes=data.toString().getBytes(StandardCharsets.UTF_8);
+  if(bytes.length>190000)throw new IOException("Metadata storage capacity reached");
+  try{backend.save(bytes);members=next;voiceRooms=rooms;}catch(IOException ex){healthy=false;throw ex;}
+ }
  static boolean validStatus(String s){return Arrays.asList(PENDING,APPROVED,REJECTED,BLOCKED,REMOVED).contains(s);}
  static byte[] encode(Map<String,Member> all){
   StringBuilder b=new StringBuilder("BAITHAK1\n");
-  for(Member m:all.values())b.append(m.id).append('\t').append(m.status).append('\t').append(m.created).append('\t').append(hex(m.name.getBytes(StandardCharsets.UTF_8))).append('\n');
+  for(Member m:all.values())b.append(m.id).append('\t').append(m.status).append('\t').append(m.created).append('\t').append(hex(m.name.getBytes(StandardCharsets.UTF_8))).append('\t').append(m.photo).append('\n');
   return b.toString().getBytes(StandardCharsets.UTF_8);
  }
  static Map<String,Member> decode(byte[] b)throws IOException{
   LinkedHashMap<String,Member> m=new LinkedHashMap<>();if(b.length==0)return m;
   String[] lines=new String(b,StandardCharsets.UTF_8).split("\n");
   if(!lines[0].equals("BAITHAK1"))throw new IOException("Invalid approval snapshot");
-  for(int i=1;i<lines.length;i++){String[] f=lines[i].split("\t",-1);if(f.length!=4||!validId(f[0])||!validStatus(f[1]))throw new IOException("Invalid approval snapshot row");try{m.put(f[0],new Member(f[0],OnlineWire.name(new String(unhex(f[3]),StandardCharsets.UTF_8)),f[1],Long.parseLong(f[2])));}catch(RuntimeException e){throw new IOException("Invalid approval snapshot row",e);}}
+  for(int i=1;i<lines.length;i++){if(lines[i].startsWith("ROOM\t"))continue;String[] f=lines[i].split("\t",-1);if((f.length!=4&&f.length!=5)||f.length==5&&!OnlineWire.validPhoto(f[4])||!validId(f[0])||!validStatus(f[1]))throw new IOException("Invalid approval snapshot row");try{m.put(f[0],new Member(f[0],OnlineWire.name(new String(unhex(f[3]),StandardCharsets.UTF_8)),f[1],Long.parseLong(f[2]),f.length==5?f[4]:""));}catch(RuntimeException e){throw new IOException("Invalid approval snapshot row",e);}}
   if(m.size()>MAX)throw new IOException("Approval snapshot too large");return m;
  }
  static byte[] readLimited(InputStream in,int max)throws IOException{

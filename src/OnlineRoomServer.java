@@ -30,26 +30,131 @@ public final class OnlineRoomServer implements Closeable {
   else throw new IOException("Invalid request");
   r.join(p,approvals==null?OnlineWire.name(f[2]):approvals.get(p.identity).name);
  }
+ final SocialHub social=new SocialHub();
+ /** Approved, non-match connections. Text and PCM are forwarded live, never stored on server. */
+ final class SocialHub{
+  final Map<String,Peer> active=new LinkedHashMap<>();
+  final Map<String,LinkedHashMap<Integer,Peer>> live=new HashMap<>();
+  static final int ROOM_CAPACITY=8;
+  synchronized void connect(Peer p)throws IOException{
+   if(approvals==null||!approvals.approved(p.identity))throw new IOException("Admin approval required");
+   Peer old=active.put(p.identity,p);if(old!=null&&old!=p){leave(old,false);old.shutdown();}
+   p.socialMode=true;p.name=approvals.get(p.identity).name;p.send("SOCIAL_READY|"+p.identity.substring(0,12));mine(p);profile(p);presence();
+  }
+  void mine(Peer p)throws IOException{
+   ApprovalStore.VoiceRoom r=approvals.ownRoom(p.identity);
+   p.send(r==null?"MY_ROOM|||0":"MY_ROOM|"+r.code+"|"+r.name+"|"+(r.locked?"1":"0"));
+  }
+  synchronized void remove(Peer p){if(p.socialMode){leave(p,false);active.remove(p.identity,p);presence();}}
+  void presence(){for(Peer q:active.values())if(!q.stopped){long save=q.lastDirectory;q.lastDirectory=0;try{directory(q);}catch(IOException ignored){q.lastDirectory=save;}}}
+  void profile(Peer p){ApprovalStore.Member m=approvals.get(p.identity);if(m!=null)p.send("MY_PROFILE|"+m.name+"|"+m.photo);}
+  void directory(Peer p)throws IOException{
+   long now=System.currentTimeMillis();if(now-p.lastDirectory<1500)return;p.lastDirectory=now;
+   p.send("DIR_BEGIN|");StringBuilder b=new StringBuilder("DIR");
+   for(ApprovalStore.Member m:approvals.list())if(ApprovalStore.APPROVED.equals(m.status)&&!m.id.equals(p.identity)){
+    if(b.length()>2800){p.send(b.toString());b=new StringBuilder("DIR");}
+    Peer other=active.get(m.id);b.append('|').append(m.id.substring(0,12)).append('|').append(m.name).append('|').append(other!=null&&!other.stopped?"1":"0");
+   }
+   if(b.length()>3)p.send(b.toString());p.send("DIR_END|");
+  }
+  Peer find(String shortId){if(!shortId.matches("[0-9a-f]{12}"))return null;Peer found=null;for(Peer q:active.values())if(q.identity.startsWith(shortId)&&!q.stopped&&approvals.approved(q.identity)){if(found!=null)return null;found=q;}return found;}
+  void roster(String code){
+   Map<Integer,Peer> group=live.get(code);if(group==null)return;
+   StringBuilder b=new StringBuilder("VOICE_ROSTER");for(Map.Entry<Integer,Peer> e:group.entrySet())b.append('|').append(e.getKey()).append('|').append(e.getValue().name);
+   for(Peer p:group.values())p.send(b.toString());
+  }
+  void leave(Peer p,boolean notify){
+   String code=p.voiceCode;if(code!=null&&!code.isEmpty()){
+    Map<Integer,Peer> group=live.get(code);if(group!=null){group.remove(p.voiceSeat,p);if(group.isEmpty())live.remove(code);else roster(code);}
+   }
+   p.voiceCode="";p.voiceSeat=-1;if(notify)p.send("VOICE_LEFT|");
+  }
+  void join(Peer p,String code)throws IOException{
+   ApprovalStore.VoiceRoom r=approvals.voiceRoom(code.toUpperCase(Locale.ROOT));if(r==null)throw new IOException("Voice room not found or unavailable");
+   if(r.locked&&!r.owner.equals(p.identity)&&!r.code.equals(p.voiceCode))throw new IOException("Voice room is locked");
+   if(r.code.equals(p.voiceCode)){p.send("VOICE_JOINED|"+r.code+"|"+r.name+"|"+p.voiceSeat+"|"+(r.locked?"1":"0"));roster(r.code);return;}
+   LinkedHashMap<Integer,Peer> group=live.get(r.code);
+   if(group!=null&&group.size()>=ROOM_CAPACITY)throw new IOException("Voice room is full (8 people)");
+   leave(p,false);group=live.computeIfAbsent(r.code,k->new LinkedHashMap<>());
+   int i=0;while(group.containsKey(i))i++;group.put(i,p);p.voiceSeat=i;p.voiceCode=r.code;
+   p.send("VOICE_JOINED|"+r.code+"|"+r.name+"|"+i+"|"+(r.locked?"1":"0"));roster(r.code);
+  }
+  synchronized void command(Peer p,String[] f){
+   if(active.get(p.identity)!=p||!approvals.approved(p.identity)){p.shutdown();return;}
+   try{
+    switch(f[0]){
+     case "PING":p.send("PONG|");break;
+     case "DIRECTORY":directory(p);break;
+     case "DM":
+      if(f.length!=3)throw new IOException("Invalid message");
+      Peer q=find(f[1]);if(q==null||q==p)throw new IOException("Player is offline. Message not delivered.");
+      String msg=OnlineWire.text(f[2],240);if(msg.isEmpty())return;
+      // No offline queue. A sender echo confirms the server accepted the live relay.
+      if(!q.offer("DM|"+p.identity.substring(0,12)+"|"+p.name+"|"+msg))throw new IOException("Player disconnected. Message not delivered.");
+      p.send("DM_SENT|"+q.identity.substring(0,12)+"|"+q.name+"|"+msg);break;
+     case "PROFILE_GET":
+      if(f.length!=2||!f[1].matches("[0-9a-f]{12}"))throw new IOException("Invalid profile");
+      for(ApprovalStore.Member member:approvals.list())if(member.id.startsWith(f[1])&&ApprovalStore.APPROVED.equals(member.status)){
+       p.send("PROFILE|"+f[1]+"|"+member.name+"|"+member.photo);break;
+      }break;
+     case "PROFILE_SET":
+      if(f.length!=3)throw new IOException("Invalid profile");
+      long profileNow=System.currentTimeMillis();if(profileNow-p.lastProfile<1500)throw new IOException("Please wait before changing profile");
+      p.lastProfile=profileNow;ApprovalStore.Member updated=approvals.updateProfile(p.identity,f[1],f[2]);p.name=updated.name;profile(p);
+      if(!p.voiceCode.isEmpty())roster(p.voiceCode);presence();p.send("SOCIAL_NOTE|Profile saved");break;
+     case "VOICE_LOCK":
+      if(f.length!=3||!f[2].matches("[01]"))throw new IOException("Invalid lock request");
+      ApprovalStore.VoiceRoom locked=approvals.lockVoiceRoom(p.identity,f[1],f[2].equals("1"));mine(p);
+      Map<Integer,Peer> lockedGroup=live.get(locked.code);if(lockedGroup!=null)for(Peer member:lockedGroup.values())member.send("VOICE_LOCKED|"+locked.code+"|"+(locked.locked?"1":"0"));
+      break;
+     case "VOICE_CREATE":
+      if(f.length!=2)throw new IOException("Choose a room name");
+      ApprovalStore.VoiceRoom r=approvals.createVoiceRoom(p.identity,f[1]);mine(p);join(p,r.code);break;
+     case "VOICE_JOIN":if(f.length==2)join(p,f[1]);break;
+     case "VOICE_LEAVE":leave(p,true);break;
+     case "VOICE_DELETE":
+      if(f.length!=2)throw new IOException("Invalid room");
+      approvals.deleteVoiceRoom(p.identity,f[1]);Map<Integer,Peer> group=live.remove(f[1]);
+      if(group!=null)for(Peer member:group.values()){member.voiceCode="";member.voiceSeat=-1;member.send("VOICE_LEFT|");member.send("SOCIAL_NOTE|Room deleted by owner");}
+      mine(p);break;
+     case "VOICE":
+      if(f.length!=2||p.voiceCode.isEmpty()||f[1].length()>1600)break;
+      byte[] audio=OnlineWire.unb64(f[1]);if(audio.length==0||audio.length>1280||(audio.length&1)!=0)break;
+      Map<Integer,Peer> peers=live.get(p.voiceCode);if(peers==null)break;
+      for(Peer other:peers.values())if(other!=p&&approvals.approved(other.identity))other.send("VOICE|"+p.voiceSeat+"|"+f[1]);break;
+     default:throw new IOException("Unsupported social command");
+    }
+   }catch(IOException e){p.send("SOCIAL_NOTE|"+OnlineWire.text(e.getMessage()==null?"Request failed":e.getMessage(),160));}
+  }
+ }
+
  synchronized void kick(String id){for(Peer p:peers)if(id.equals(p.identity))p.shutdown();}
- synchronized void remove(Peer p){peers.remove(p);if(p.room!=null){p.room.leave(p);if(p.room.members.isEmpty()||p.room.ended)rooms.remove(p.room.code,p.room);}}
+ synchronized void remove(Peer p){peers.remove(p);social.remove(p);if(p.room!=null){p.room.leave(p);if(p.room.members.isEmpty()||p.room.ended)rooms.remove(p.room.code,p.room);}}
  @Override public void close(){closed=true;try{listening.close();}catch(IOException ignored){}ArrayList<Peer> copy;synchronized(this){copy=new ArrayList<>(peers);}for(Peer p:copy)p.shutdown();}
  final class Room{
   final String code;final int mode;final int[] seats;final Map<Integer,Peer> members=new LinkedHashMap<>();
-  OnlineEngine engine;boolean ended=false;long seed;int seq;
+  OnlineEngine engine;boolean ended=false,locked=false;int owner=-1;long seed;int seq;
   Room(String c,int m){code=c;mode=m;seats=OnlineWire.seats(m);}
   synchronized void join(Peer p,String n)throws IOException{
+   if(locked)throw new IOException("Private room is locked");
    if(engine!=null||ended||members.size()>=seats.length)throw new IOException("Room already started or full");
    for(int seat:seats)if(!members.containsKey(seat)){p.seat=seat;break;}
-   p.room=this;p.name=n;members.put(p.seat,p);p.send("WELCOME|"+code+"|"+mode+"|"+p.seat);
-   roster();
+   p.room=this;p.name=n;members.put(p.seat,p);if(owner<0)owner=p.seat;p.send("WELCOME|"+code+"|"+mode+"|"+p.seat);
+   roster();lockStatus();
+   if(approvals!=null)for(Peer member:members.values()){ApprovalStore.Member profile=approvals.get(member.identity);if(profile!=null)broadcast("AVATAR|"+member.seat+"|"+profile.photo);}
    if(members.size()==seats.length){seed=rng.nextLong();engine=new OnlineEngine(mode,seed);broadcast("START|"+seed);}
   }
   void roster(){StringBuilder b=new StringBuilder("ROSTER");for(int s:seats){Peer p=members.get(s);if(p!=null)b.append('|').append(s).append('|').append(p.name);}broadcast(b.toString());}
+  void lockStatus(){broadcast("ROOM_LOCK|"+owner+"|"+(locked?"1":"0"));}
   void broadcast(String s){for(Peer p:members.values())p.send(s);}
   synchronized void command(Peer p,String[] f){
    if(f.length!=2)return;
    if(approvals!=null&&!approvals.approved(p.identity)){p.shutdown();return;}
    if(f[0].equals("PING")){p.send("PONG|");return;}
+   if(f[0].equals("LOCK")){
+    if(engine!=null||ended||p.seat!=owner||!f[1].matches("[01]")){p.send("ROOM_NOTE|Only the waiting room owner can lock/unlock");return;}
+    locked=f[1].equals("1");lockStatus();return;
+   }
    if(f[0].equals("PLAY")){
     if(engine==null||ended){p.send("ERROR|Match not active");return;}
     String accepted=engine.accept(p.seat,f[1]);
@@ -61,15 +166,16 @@ public final class OnlineRoomServer implements Closeable {
   synchronized void leave(Peer p){
    if(members.remove(p.seat)!=p)return;
    if(engine!=null&&!engine.done()&&!ended){ended=true;broadcast("END|"+p.seat+"|"+p.name+" left the match");}
-   else if(engine==null)roster();
+   else if(engine==null){if(p.seat==owner){owner=members.isEmpty()?-1:members.keySet().iterator().next();locked=false;}roster();lockStatus();}
   }
  }
  final class Peer implements Runnable{
-  Socket socket;Room room;int seat=-1;String name;volatile String identity;
+  Socket socket;Room room;int seat=-1;String name;volatile String identity;boolean socialMode;String voiceCode="";int voiceSeat=-1;long lastDirectory,lastProfile;
   final BlockingQueue<String> outgoing=new LinkedBlockingQueue<>(256);volatile boolean stopped;
   long window=System.currentTimeMillis();int packets;
   Peer(Socket s){socket=s;}
-  void send(String s){if(!stopped&&!outgoing.offer(s))shutdown();}
+  boolean offer(String s){if(stopped)return false;if(!outgoing.offer(s)){shutdown();return false;}return true;}
+  void send(String s){offer(s);}
   void shutdown(){stopped=true;try{socket.close();}catch(IOException ignored){}}
   public void run(){
    if(web)try{WsTransport w=WsTransport.accept(socket,OnlineRoomServer.this);if(w==null){shutdown();remove(this);return;}socket=w;}catch(IOException e){shutdown();remove(this);return;}
@@ -81,10 +187,10 @@ public final class OnlineRoomServer implements Closeable {
      try{ApprovalStore.Member member=approvals.register(auth[1],auth[2]);identity=member.id;send("ACCESS|"+member.status);if(!member.status.equals(ApprovalStore.APPROVED)){Thread.sleep(150);return;}}catch(IOException ex){send("FAIL|Registration unavailable or invalid identity");Thread.sleep(150);return;}
      first=OnlineWire.read(in);if(first==null)return;
     }
-    try{connect(this,OnlineWire.fields(first));}catch(Exception e){send("FAIL|"+OnlineWire.text(e.getMessage()==null?"Could not join":e.getMessage(),160));Thread.sleep(150);return;}
+    try{if(first.equals("SOCIAL|"))social.connect(this);else connect(this,OnlineWire.fields(first));}catch(Exception e){send("FAIL|"+OnlineWire.text(e.getMessage()==null?"Could not join":e.getMessage(),160));Thread.sleep(150);return;}
     socket.setSoTimeout(web?95000:0);String l;while(!stopped&&(l=OnlineWire.read(in))!=null){
      long now=System.currentTimeMillis();if(now-window>=1000){window=now;packets=0;}if(++packets>120)throw new IOException("Rate limit");
-     room.command(this,OnlineWire.fields(l));
+     if(socialMode)social.command(this,OnlineWire.fields(l));else room.command(this,OnlineWire.fields(l));
     }
    }catch(Exception ignored){}finally{shutdown();remove(this);}
   }

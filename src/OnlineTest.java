@@ -15,7 +15,7 @@ public final class OnlineTest {
   try(OnlineRoomServer server=new OnlineRoomServer(0,tls,web)){
    String address=(web?(tls?"wss://":"ws://"):(tls?"tls://":""))+(tls?"localhost:":"127.0.0.1:")+server.port()+(web?"/ws":"");
    if(web){java.net.HttpURLConnection health=(java.net.HttpURLConnection)new java.net.URL((tls?"https://localhost:":"http://127.0.0.1:")+server.port()+"/healthz").openConnection();check(health.getResponseCode()==200,"health check");health.disconnect();}
-   for(int mode=0;mode<8;mode++){
+   for(int mode=0;mode<OnlineWire.MODES.length;mode++){
     int[] seats=OnlineWire.seats(mode);OnlineSession[] clients=new OnlineSession[4];Listener[] listeners=new Listener[4];
     listeners[0]=new Listener();clients[0]=connect(address,mode,"","Host",listeners[0]);waitFor(()->!clients[0].code.isEmpty(),"room code");
     for(int j=1;j<seats.length;j++){int seat=seats[j];listeners[seat]=new Listener();clients[seat]=connect(address,-1,clients[0].code,"Friend "+seat,listeners[seat]);waitFor(()->clients[seat].seat>=0,"join");}
@@ -37,6 +37,6 @@ public final class OnlineTest {
    OnlineSession bad=connect(address,-1,"INVALID00","Bad room",new Listener());waitFor(()->!bad.problem.isEmpty(),"wrong code");bad.close();
    OnlineEngine guard=new OnlineEngine(0,4);check(guard.accept(2,"ROLL")==null,"wrong turn accepted");check(guard.accept(0,"L 0 6")==null,"illegal move accepted");check(guard.accept(0,"D 6")==null,"client dice accepted");
   }
-  System.out.println("PASS: 8 modes; "+total+" actions; wrong-room and legal-move checks");
+  System.out.println("PASS: 9 modes including legacy and team; "+total+" actions; wrong-room and legal-move checks");
  }
 }

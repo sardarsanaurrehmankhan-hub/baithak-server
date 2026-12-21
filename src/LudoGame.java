@@ -10,7 +10,7 @@ final class LudoGame {
  {13,8},{12,8},{11,8},{10,8},{9,8},{8,9},{8,10},{8,11},{8,12},{8,13},{8,14},{7,14},{6,14},
  {6,13},{6,12},{6,11},{6,10},{6,9},{5,8},{4,8},{3,8},{2,8},{1,8},{0,8},{0,7},{0,6}};
  final int[][] pieces=new int[4][4];
- final int bots;final boolean quick;final int goal;
+ final int bots;final boolean quick,team;final int goal;
  final boolean[] active;
  int turn=0, die=0, sixes=0, winner=-1;
  boolean forfeited=false,rollDue=true;
@@ -20,12 +20,15 @@ final class LudoGame {
 
  LudoGame(){this(3);}
  LudoGame(int bots){this(bots,false);}
- LudoGame(int bots,boolean quick){
+ LudoGame(int bots,boolean quick){this(bots,quick,false);}
+ LudoGame(int bots,boolean quick,boolean team){
   if(bots!=1&&bots!=3)throw new IllegalArgumentException("Choose one or three bots");
-  this.bots=bots;this.quick=quick;goal=quick?2:4;active=new boolean[]{true,bots==3,true,bots==3};
+  this.bots=bots;this.quick=quick;this.team=team&&bots==3;goal=quick?2:4;active=new boolean[]{true,bots==3,true,bots==3};
   for(int[] a:pieces)Arrays.fill(a,-1);
   if(quick)for(int i=0;i<4;i++)if(active(i))pieces[i][0]=0;
  }
+ boolean allied(int a,int b){return a==b||team&&((a-b)&1)==0;}
+ boolean won(int seat){return winner>=0&&allied(winner,seat);}
  boolean active(int player){return player>=0&&player<4&&active[player];}
  int activeMask(){return bots==1?5:15;}
  static int track(int player,int progress){return progress<0||progress>50?-1:(START[player]+progress)%52;}
@@ -56,7 +59,7 @@ final class LudoGame {
  int target(int progress,int value){return progress<0?0:progress+value;}
  boolean enemyBlock(int player,int square){
   if(square<0||safe(square))return false;
-  for(int p=0;p<4;p++)if(p!=player&&active(p)){int count=0;for(int q:pieces[p])if(track(p,q)==square)count++;if(count>=2)return true;}
+  for(int p=0;p<4;p++)if(!allied(p,player)&&active(p)){int count=0;for(int q:pieces[p])if(track(p,q)==square)count++;if(count>=2)return true;}
   return false;
  }
  boolean canMove(int i,int value){
@@ -83,7 +86,7 @@ final class LudoGame {
  int automaticMove(){ArrayList<Integer> a=legal();if(a.isEmpty())return -1;int first=a.get(0),from=pieces[turn][first];for(int i:a)if(pieces[turn][i]!=from)return -1;return first;}
  int capturesAt(int player,int progress){
   int t=track(player,progress);if(t<0||safe(t))return 0;int n=0;
-  for(int p=0;p<4;p++)if(p!=player&&active(p))for(int v:pieces[p])if(track(p,v)==t)n++;
+  for(int p=0;p<4;p++)if(!allied(p,player)&&active(p))for(int v:pieces[p])if(track(p,v)==t)n++;
   return n;
  }
  static class Move {
@@ -96,14 +99,15 @@ final class LudoGame {
   if(!canMove(index))throw new IllegalArgumentException("Illegal move");
   int p=turn,from=pieces[p][index],to=target(from),d=die;
   pieces[p][index]=to;int t=track(p,to),n=0;int[] victims=new int[12];
-  if(t>=0&&!safe(t))for(int other=0;other<4;other++)if(other!=p&&active(other))for(int i=0;i<4;i++)if(track(other,pieces[other][i])==t){
+  if(t>=0&&!safe(t))for(int other=0;other<4;other++)if(!allied(other,p)&&active(other))for(int i=0;i<4;i++)if(track(other,pieces[other][i])==t){
    victims[n++]=other*4+i;pieces[other][i]=-1;
   }
-  if(finished(p)>=goal)winner=p;
+  if(finished(p)>=goal&&(!team||finished((p+2)%4)>=goal))winner=p;
   bank.remove(Integer.valueOf(d));
   boolean extra=winner<0&&(n>0||to==FINISH);
   forfeited=false;
   if(winner>=0){bank.clear();die=0;rollDue=false;}
+  else if(team&&finished(p)>=goal)finishTurn();
   else if(extra){rollDue=true;die=0;} // capture/home bonus must be rolled before spending any remaining dice
   else if(bank.isEmpty())finishTurn();
   else {rollDue=false;syncSelection();}
@@ -113,7 +117,7 @@ final class LudoGame {
   if(rollDue||winner>=0||!actions().isEmpty())throw new IllegalStateException("Pass unavailable");
   finishTurn();
  }
- void finishTurn(){bank.clear();die=0;forfeited=false;rollDue=true;do{turn=(turn+3)%4;}while(!active(turn));sixes=0;}
+ void finishTurn(){bank.clear();die=0;forfeited=false;rollDue=true;do{turn=(turn+3)%4;}while(!active(turn)||team&&finished(turn)>=goal);sixes=0;}
  Action chooseAction(Random rng){
   ArrayList<Action> options=actions();if(options.isEmpty())return null;
   Action best=options.get(0);float high=-Float.MAX_VALUE;
@@ -123,7 +127,7 @@ final class LudoGame {
    score+=capturesAt(turn,t)*95;if(safe(sq))score+=20;
    if(f>=0&&safe(track(turn,f))&&!safe(sq))score-=6;
    if(sq>=0&&!safe(sq)){
-    for(int p=0;p<4;p++)if(p!=turn&&active(p))for(int v:pieces[p]){int o=track(p,v);if(o<0)continue;int distance=(sq-o+52)%52;if(distance>=1&&distance<=6&&v+distance<=50)score-=8;}
+    for(int p=0;p<4;p++)if(!allied(p,turn)&&active(p))for(int v:pieces[p]){int o=track(p,v);if(o<0)continue;int distance=(sq-o+52)%52;if(distance>=1&&distance<=6&&v+distance<=50)score-=8;}
     for(int j=0;j<4;j++)if(j!=i&&track(turn,pieces[turn][j])==sq)score+=14;
    }
    if(score>high){high=score;best=action;}

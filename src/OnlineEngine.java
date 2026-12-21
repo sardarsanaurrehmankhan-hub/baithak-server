@@ -5,7 +5,7 @@ import java.util.*;
 final class OnlineEngine {
  final int mode;final LudoGame ludo;final JackarooGame jack;final Game check;final ChessGame chess;
  final SecureRandom dice=new SecureRandom();
- OnlineEngine(int mode,long seed){this.mode=mode;ludo=OnlineWire.ludo(mode)?new LudoGame(OnlineWire.four(mode)?3:1,mode>=2):null;jack=OnlineWire.jack(mode)?new JackarooGame(mode==5,1,seed):null;check=mode==6?new Game():null;chess=mode==7?new ChessGame():null;}
+ OnlineEngine(int mode,long seed){this.mode=mode;ludo=OnlineWire.ludo(mode)?new LudoGame(OnlineWire.four(mode)?3:1,OnlineWire.quick(mode),OnlineWire.ludoTeam(mode)):null;jack=OnlineWire.jack(mode)?new JackarooGame(mode==5,1,seed):null;check=mode==6?new Game():null;chess=mode==7?new ChessGame():null;}
  int turn(){return ludo!=null?ludo.turn:jack!=null?jack.turn:check!=null?(check.turn==1?0:2):chess.s.turn==1?0:2;}
  boolean done(){return ludo!=null?ludo.winner>=0:jack!=null?jack.winner>=0:check!=null?check.quiet>=80||check.moves().isEmpty():chess.status()!=ChessGame.PLAY;}
  synchronized String accept(int actor,String command){
