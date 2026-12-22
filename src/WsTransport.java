@@ -63,7 +63,7 @@ final class WsTransport extends Socket {
    else ApprovalHttp.send(out,503,"text/plain","Account login is not enabled");
    return null;
   }
-  if(parts[1].equals("/healthz")||parts[1].equals("/")){String body="{\"service\":\"Baithak\",\"status\":\"ready\",\"accounts\":"+(server.accountVerifier!=null?"true":"false")+",\"cardModes\":[9,10,11,12,22,23,24,25,26,27,28,29],\"version\":29,\"botModes\":28}";http(out,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: "+body.length()+"\r\n\r\n"+body);return null;}
+  if(parts[1].equals("/healthz")||parts[1].equals("/")){String body="{\"service\":\"Baithak\",\"status\":\"ready\",\"accounts\":"+(server.accountVerifier!=null?"true":"false")+",\"cardModes\":[9,10,11,12,22,23,24,25,26,27,28,29],\"version\":30,\"botModes\":28,\"jackarooRules\":2}";http(out,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: "+body.length()+"\r\n\r\n"+body);return null;}
   String key=h.get("sec-websocket-key");
   if(!parts[1].equals("/ws")||!parts[2].equals("HTTP/1.1")||!contains(h,"connection","upgrade")||!contains(h,"upgrade","websocket")||!"13".equals(h.get("sec-websocket-version"))||key==null||!key.matches("[A-Za-z0-9+/]{22}==")||OnlineWire.unb64(key).length!=16){http(out,"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");return null;}
   http(out,"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "+acceptKey(key)+"\r\n\r\n");return new WsTransport(s,in,out,false);

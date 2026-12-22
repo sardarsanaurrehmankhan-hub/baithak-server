@@ -28,7 +28,7 @@ final class BotTest {
  }
  static void room(int mode)throws Exception{
   try(OnlineRoomServer server=new OnlineRoomServer(0,false);CardMatchTest.Client human=new CardMatchTest.Client(server.port())){
-   server.botDelayMs=10;human.write("CREATE4|"+mode+"|Player");String code=CardMatchTest.fields(human.until("WELCOME|"))[1];ok(human.until("BOT_SEATS|").equals("BOT_SEATS|0"),"empty bots");
+   server.botDelayMs=10;human.write("CREATE5|"+mode+"|Player");String code=CardMatchTest.fields(human.until("WELCOME|"))[1];ok(human.until("BOT_SEATS|").equals("BOT_SEATS|0"),"empty bots");
    human.write("BOT|FILL_START");int mask=0;for(int s:OnlineWire.seats(mode))if(s!=0)mask|=1<<s;
    ok(human.until("BOT_SEATS|").equals("BOT_SEATS|"+mask),"filled bots "+mode);
    String start=human.until("START|");
@@ -59,10 +59,10 @@ final class BotTest {
  }
  static void mixed()throws Exception{
   try(OnlineRoomServer server=new OnlineRoomServer(0,false);CardMatchTest.Client a=new CardMatchTest.Client(server.port());CardMatchTest.Client b=new CardMatchTest.Client(server.port())){
-   a.write("CREATE4|1|Owner");String code=CardMatchTest.fields(a.until("WELCOME|"))[1];a.until("BOT_SEATS|");
+   a.write("CREATE5|1|Owner");String code=CardMatchTest.fields(a.until("WELCOME|"))[1];a.until("BOT_SEATS|");
    a.write("BOT|ADD:2");ok(a.until("BOT_SEATS|").equals("BOT_SEATS|4"),"add bot");
    a.write("BOT|REMOVE:2");ok(a.until("BOT_SEATS|").equals("BOT_SEATS|0"),"remove bot");
-   b.write("JOIN4|"+code+"|Friend");b.until("WELCOME|");b.until("BOT_SEATS|");a.until("BOT_SEATS|");
+   b.write("JOIN5|"+code+"|Friend");b.until("WELCOME|");b.until("BOT_SEATS|");a.until("BOT_SEATS|");
    b.write("BOT|FILL_START");ok(b.until("ROOM_NOTE|").contains("Only"),"guest cannot manage bots");
    try(CardMatchTest.Client old=new CardMatchTest.Client(server.port())){old.write("JOIN3|"+code+"|Old");ok(old.until("FAIL|").contains("Update"),"old client gate");}
    a.write("BOT|FILL_START");ok(a.until("BOT_SEATS|").equals("BOT_SEATS|6"),"two humans two bots");a.until("START|");b.until("START|");
