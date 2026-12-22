@@ -10,6 +10,10 @@ public final class OnlineRoomServer implements Closeable {
  final ServerSocket listening;final boolean web;final ApprovalStore approvals;final AccountVerifier accountVerifier;final SecureRandom rng=new SecureRandom();
  final Map<String,Room> rooms=new HashMap<>();final Set<Peer> peers=new HashSet<>();
  volatile boolean closed;final Thread acceptor;
+ final ScheduledExecutorService botTasks=Executors.newScheduledThreadPool(2,r->{Thread t=new Thread(r,"baithak-bot");t.setDaemon(true);return t;});
+ // Short delay, but board animations have time to settle before subsequent turns.
+ long botDelayMs=850;
+
  OnlineRoomServer(int port,boolean tls)throws IOException{this(port,tls,false);}
  OnlineRoomServer(int port,boolean tls,boolean web)throws IOException{
   this(port,tls,web,null);}
@@ -25,10 +29,10 @@ public final class OnlineRoomServer implements Closeable {
   if(f.length!=3)throw new IOException("Invalid join request");
   if(approvals!=null){if(!approvals.approved(p.identity))throw new IOException("Admin approval required");for(Peer other:peers)if(other!=p&&!other.stopped&&other.room!=null&&Objects.equals(other.identity,p.identity))throw new IOException("This player is already in a room");}
   Room r;
-  if(f[0].equals("CREATE")||f[0].equals("CREATE2")||f[0].equals("CREATE3")){
-   int m=Integer.parseInt(f[1]);if(!OnlineWire.validMode(m)||rooms.size()>=48||(OnlineWire.newProtocol(m)&&!f[0].equals("CREATE3")||OnlineWire.cards(m)&&f[0].equals("CREATE")))throw new IOException("Invalid mode or server full");
-   String code;do{code=OnlineWire.code(rng);}while(rooms.containsKey(code));r=new Room(code,m);rooms.put(code,r);
-  }else if(f[0].equals("JOIN")||f[0].equals("JOIN2")||f[0].equals("JOIN3")){r=rooms.get(f[1].toUpperCase(Locale.ROOT));if(r==null)throw new IOException("Room not found");if(OnlineWire.newProtocol(r.mode)&&!f[0].equals("JOIN3")||OnlineWire.cards(r.mode)&&f[0].equals("JOIN"))throw new IOException("Update Baithak to join this game");}
+  if(f[0].equals("CREATE")||f[0].equals("CREATE2")||f[0].equals("CREATE3")||f[0].equals("CREATE4")){
+   int m=Integer.parseInt(f[1]);if(!OnlineWire.validMode(m)||rooms.size()>=48||(OnlineWire.newProtocol(m)&&!(f[0].equals("CREATE3")||f[0].equals("CREATE4"))||OnlineWire.cards(m)&&f[0].equals("CREATE")))throw new IOException("Invalid mode or server full");
+   String code;do{code=OnlineWire.code(rng);}while(rooms.containsKey(code));r=new Room(code,m,f[0].equals("CREATE4"));rooms.put(code,r);
+  }else if(f[0].equals("JOIN")||f[0].equals("JOIN2")||f[0].equals("JOIN3")||f[0].equals("JOIN4")){r=rooms.get(f[1].toUpperCase(Locale.ROOT));if(r==null)throw new IOException("Room not found");if(r.botRoom&&!f[0].equals("JOIN4")||OnlineWire.newProtocol(r.mode)&&!(f[0].equals("JOIN3")||f[0].equals("JOIN4"))||OnlineWire.cards(r.mode)&&f[0].equals("JOIN"))throw new IOException("Update Baithak to join this game");}
   else throw new IOException("Invalid request");
   r.join(p,approvals==null?OnlineWire.name(f[2]):approvals.get(p.identity).name);
  }
@@ -147,40 +151,85 @@ public final class OnlineRoomServer implements Closeable {
 
  synchronized void kick(String id){for(Peer p:peers)if(id.equals(p.identity))p.shutdown();}
  synchronized void remove(Peer p){peers.remove(p);social.remove(p);if(p.room!=null){p.room.leave(p);if(p.room.members.isEmpty()||p.room.ended)rooms.remove(p.room.code,p.room);}}
- @Override public void close(){closed=true;try{listening.close();}catch(IOException ignored){}ArrayList<Peer> copy;synchronized(this){copy=new ArrayList<>(peers);}for(Peer p:copy)p.shutdown();}
+ @Override public void close(){closed=true;botTasks.shutdownNow();try{listening.close();}catch(IOException ignored){}ArrayList<Peer> copy;synchronized(this){copy=new ArrayList<>(peers);}for(Peer p:copy)p.shutdown();}
  final class Room{
   final String code;final int mode;final int[] seats;final Map<Integer,Peer> members=new LinkedHashMap<>();
   OnlineEngine engine;CardMatch cards;boolean ended=false,locked=false;int owner=-1;long seed;int seq;
-  Room(String c,int m){code=c;mode=m;seats=OnlineWire.seats(m);}
+  final boolean botRoom;final boolean[] bots=new boolean[4];final Random botRandom=new Random(rng.nextLong());boolean botQueued;
+  Room(String c,int m,boolean botRoom){code=c;mode=m;seats=OnlineWire.seats(m);this.botRoom=botRoom;}
+  boolean isSeat(int s){for(int seat:seats)if(s==seat)return true;return false;}
+  int botMask(){int mask=0;for(int s:seats)if(bots[s])mask|=1<<s;return mask;}
+  int occupiedCount(){return members.size()+Integer.bitCount(botMask());}
+  String botName(int s){return "Bot "+JackarooGame.NAMES[s];}
+  void botStatus(){if(botRoom)broadcast("BOT_SEATS|"+botMask());}
+  void tryStart(boolean explicit){
+   if(active()||ended||members.isEmpty()||occupiedCount()!=seats.length||(!explicit&&botMask()!=0))return;
+   if(OnlineWire.cards(mode)){cards=new CardMatch(mode,rng);broadcast("START|0");cardStates();}
+   else{seed=rng.nextLong();engine=new OnlineEngine(mode,seed);broadcast("START|"+seed);}
+   scheduleBot();
+  }
+  int nextBot(){
+   if(closed||ended||members.isEmpty()||!active()||done())return -1;
+   if(cards!=null&&cards.bank()){for(int s:seats)if(bots[s]&&cards.acceptsDraw(s))return s;return -1;}
+   int s=cards!=null?cards.turn:engine.turn();return s>=0&&s<4&&bots[s]?s:-1;
+  }
+  void scheduleBot(){
+   if(botQueued||nextBot()<0)return;
+   botQueued=true;long delay=botDelayMs+(OnlineWire.jack(mode)||OnlineWire.ludo(mode)?botDelayMs/2:0);
+   try{botTasks.schedule(this::botTick,delay,TimeUnit.MILLISECONDS);}
+   catch(RejectedExecutionException e){botQueued=false;}
+  }
+  synchronized void botTick(){
+   botQueued=false;int s=nextBot();if(s<0)return;
+   try{
+    String action=cards!=null?BotPlayer.card(cards,s,botRandom):BotPlayer.board(engine,botRandom);
+    if(action==null)throw new IllegalStateException("Bot has no legal action");
+    if(cards!=null){if(!cards.accept(s,action))throw new IllegalStateException("Bot card not accepted");cardStates();}
+    else{String accepted=engine.accept(s,action);if(accepted==null)throw new IllegalStateException("Bot move not accepted");broadcast("ACTION|"+(++seq)+"|"+s+"|"+accepted);}
+    scheduleBot();
+   }catch(RuntimeException e){ended=true;broadcast("ERROR|Bot match could not continue. Please start a new room.");System.err.println("Baithak bot: "+e.getMessage());}
+  }
+  void manageBots(Peer p,String action){
+   if(!botRoom||active()||ended||p.seat!=owner){p.send("ROOM_NOTE|Only the waiting room owner can manage bots");return;}
+   if(action.equals("FILL_START")){
+    for(int s:seats)if(!members.containsKey(s))bots[s]=true;
+    roster();tryStart(true);return;
+   }
+   String[] a=action.split(":",-1);int s=-1;
+   try{if(a.length==2)s=Integer.parseInt(a[1]);}catch(NumberFormatException ignored){}
+   if(!isSeat(s)||members.containsKey(s)||(!a[0].equals("ADD")&&!a[0].equals("REMOVE"))){p.send("ROOM_NOTE|Choose an empty or bot seat");return;}
+   bots[s]=a[0].equals("ADD");roster();p.send("ROOM_NOTE|");
+  }
   synchronized void join(Peer p,String n)throws IOException{
    if(locked)throw new IOException("Private room is locked");
-   if(active()||ended||members.size()>=seats.length)throw new IOException("Room already started or full");
-   for(int seat:seats)if(!members.containsKey(seat)){p.seat=seat;break;}
+   if(active()||ended||occupiedCount()>=seats.length)throw new IOException("Room already started or full");
+   for(int seat:seats)if(!members.containsKey(seat)&&!bots[seat]){p.seat=seat;break;}
    p.room=this;p.name=n;members.put(p.seat,p);if(owner<0)owner=p.seat;p.send("WELCOME|"+code+"|"+mode+"|"+p.seat);
    roster();lockStatus();
    if(approvals!=null)for(Peer member:members.values()){ApprovalStore.Member profile=approvals.get(member.identity);if(profile!=null)broadcast("AVATAR|"+member.seat+"|"+profile.photo);}
-   if(members.size()==seats.length){if(OnlineWire.cards(mode)){cards=new CardMatch(mode,rng);broadcast("START|0");cardStates();}else{seed=rng.nextLong();engine=new OnlineEngine(mode,seed);broadcast("START|"+seed);}}
+   tryStart(false);
   }
   boolean active(){return engine!=null||cards!=null;}
   boolean done(){return cards!=null?cards.done():engine!=null&&engine.done();}
   void cardStates(){for(Peer member:members.values())member.send(cards.snapshot(member.seat));}
-  void roster(){StringBuilder b=new StringBuilder("ROSTER");for(int s:seats){Peer p=members.get(s);if(p!=null)b.append('|').append(s).append('|').append(p.name);}broadcast(b.toString());}
+  void roster(){StringBuilder b=new StringBuilder("ROSTER");for(int s:seats){Peer p=members.get(s);if(p!=null||bots[s])b.append('|').append(s).append('|').append(p!=null?p.name:botName(s));}broadcast(b.toString());botStatus();}
   void lockStatus(){broadcast("ROOM_LOCK|"+owner+"|"+(locked?"1":"0"));}
   void broadcast(String s){for(Peer p:members.values())p.send(s);}
   synchronized void command(Peer p,String[] f){
    if(f.length!=2)return;
    if(approvals!=null&&!approvals.approved(p.identity)){p.shutdown();return;}
    if(f[0].equals("PING")){p.send("PONG|");return;}
+   if(f[0].equals("BOT")){manageBots(p,f[1]);return;}
    if(f[0].equals("LOCK")){
     if(active()||ended||p.seat!=owner||!f[1].matches("[01]")){p.send("ROOM_NOTE|Only the waiting room owner can lock/unlock");return;}
     locked=f[1].equals("1");lockStatus();return;
    }
    if(f[0].equals("PLAY")){
     if(!active()||ended){p.send("ERROR|Match not active");return;}
-    if(cards!=null){if(!cards.accept(p.seat,f[1])){p.send("CARD_NOTE|Move not allowed. Try a legal card.");p.send(cards.snapshot(p.seat));return;}cardStates();return;}
+    if(cards!=null){if(!cards.accept(p.seat,f[1])){p.send("CARD_NOTE|Move not allowed. Try a legal card.");p.send(cards.snapshot(p.seat));return;}cardStates();scheduleBot();return;}
     String accepted=engine.accept(p.seat,f[1]);
     if(accepted==null){p.send("ERROR|Illegal move or wrong turn");return;}
-    broadcast("ACTION|"+(++seq)+"|"+p.seat+"|"+accepted);
+    broadcast("ACTION|"+(++seq)+"|"+p.seat+"|"+accepted);scheduleBot();
    }else if(f[0].equals("CHAT")){String s=OnlineWire.text(f[1],240);if(!s.isEmpty())broadcast("CHAT|"+p.seat+"|"+s);}
    else if(f[0].equals("VOICE")&&active()&&!ended&&f[1].length()<=1600){for(Peer other:members.values())if(other!=p)other.send("VOICE|"+p.seat+"|"+f[1]);}
   }
