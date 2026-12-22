@@ -60,7 +60,7 @@ final class JackarooGame {
    int o=occupant(p,track(id,0));if(o>=0){if(protectedBase(p,o)||o/4==id/4)return null;q[o]=YARD;}q[id]=0;return q;
   }
   if(a.type==SWAP){
-   int j=a.other;if(j<0||j/4==id/4||from<=0||from>=HOME||p[j]<=0||p[j]>=HOME)return null;
+   int j=a.other;if(j<0||j>=p.length||j/4==id/4||from<0||from>=HOME||p[j]<0||p[j]>=HOME)return null;
    q[id]=relative(id,track(j,p[j]));q[j]=relative(j,track(id,from));return q;
   }
   if(from<0||dest<0||dest>END||a.delta==0)return null;
@@ -74,6 +74,9 @@ final class JackarooGame {
    else {
     int o=occupant(q,track(id,pr));
     if(o>=0&&o!=id){
+     // A finish gate is a single-file entrance. Even a sweeping King
+     // cannot jump or capture through its occupied mouth into safety.
+     if(!external&&dir>0&&dest>=HOME&&pr==GATE)return null;
      if(protectedBase(q,o))return null;
      if(sweep)q[o]=YARD;
      else if(o/4==id/4)return null;

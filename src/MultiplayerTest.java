@@ -31,9 +31,9 @@ final class MultiplayerTest{
   for(int[] family:OnlineWire.GAME_MODES)for(int mode:family){
    try(OnlineRoomServer server=new OnlineRoomServer(0,false)){
     ArrayList<CardMatchTest.Client> clients=new ArrayList<>();
-    try{CardMatchTest.Client a=new CardMatchTest.Client(server.port());clients.add(a);a.write("CREATE3|"+mode+"|A");String code=CardMatchTest.fields(a.until("WELCOME|"))[1];int count=OnlineWire.seats(mode).length;
+    try{CardMatchTest.Client a=new CardMatchTest.Client(server.port());clients.add(a);a.write("CREATE5|"+mode+"|A");String code=CardMatchTest.fields(a.until("WELCOME|"))[1];int count=OnlineWire.seats(mode).length;
      if(OnlineWire.newProtocol(mode)){try(CardMatchTest.Client old=new CardMatchTest.Client(server.port())){old.write("JOIN2|"+code+"|Old");ok(old.until("FAIL|").contains("Update"),"version gate");}}
-     for(int i=1;i<count;i++){CardMatchTest.Client b=new CardMatchTest.Client(server.port());clients.add(b);b.write("JOIN3|"+code+"|P"+i);b.until("WELCOME|");}
+     for(int i=1;i<count;i++){CardMatchTest.Client b=new CardMatchTest.Client(server.port());clients.add(b);b.write("JOIN5|"+code+"|P"+i);b.until("WELCOME|");}
      for(CardMatchTest.Client b:clients)b.until("START|");
      if(OnlineWire.cards(mode))for(CardMatchTest.Client b:clients)b.until("CARD_STATE|");
     }finally{for(CardMatchTest.Client b:clients)b.close();}
