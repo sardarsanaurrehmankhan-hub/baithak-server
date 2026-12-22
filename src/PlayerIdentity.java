@@ -10,7 +10,7 @@ final class PlayerIdentity {
   try(Socket s=OnlineWire.connect(endpoint)){s.setSoTimeout(20000);return authenticate(s,credential,name);}
  }
  static String authenticate(Socket s,String credential,String name)throws IOException{
-  BufferedWriter out=OnlineWire.writer(s);out.write("AUTH|"+credential+"|"+OnlineWire.name(name));out.newLine();out.flush();
+  BufferedWriter out=OnlineWire.writer(s);out.write(credential.startsWith("account:")?"AUTH2|"+credential.substring(8)+"|"+OnlineWire.name(name):"AUTH|"+credential+"|"+OnlineWire.name(name));out.newLine();out.flush();
   String response=OnlineWire.read(OnlineWire.reader(s));if(response==null)throw new IOException("Approval server closed connection");String[] f=OnlineWire.fields(response);
   if(f.length==2&&f[0].equals("ACCESS"))return f[1];throw new IOException(f.length>1&&f[0].equals("FAIL")?f[1]:"Server does not support private registration");
  }

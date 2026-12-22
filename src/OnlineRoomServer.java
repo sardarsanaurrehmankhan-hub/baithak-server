@@ -7,14 +7,16 @@ import java.util.*;
 import java.util.concurrent.*;
 /** Private-room TCP server. The same server can run in Android or on a trusted PC/VPS. */
 public final class OnlineRoomServer implements Closeable {
- final ServerSocket listening;final boolean web;final ApprovalStore approvals;final SecureRandom rng=new SecureRandom();
+ final ServerSocket listening;final boolean web;final ApprovalStore approvals;final AccountVerifier accountVerifier;final SecureRandom rng=new SecureRandom();
  final Map<String,Room> rooms=new HashMap<>();final Set<Peer> peers=new HashSet<>();
  volatile boolean closed;final Thread acceptor;
  OnlineRoomServer(int port,boolean tls)throws IOException{this(port,tls,false);}
  OnlineRoomServer(int port,boolean tls,boolean web)throws IOException{
   this(port,tls,web,null);}
  OnlineRoomServer(int port,boolean tls,boolean web,ApprovalStore approvals)throws IOException{
-  this.approvals=approvals;this.web=web;listening=tls?SSLServerSocketFactory.getDefault().createServerSocket(port):new ServerSocket(port);
+  this(port,tls,web,approvals,null);}
+ OnlineRoomServer(int port,boolean tls,boolean web,ApprovalStore approvals,AccountVerifier verifier)throws IOException{
+  this.accountVerifier=verifier;this.approvals=approvals;this.web=web;listening=tls?SSLServerSocketFactory.getDefault().createServerSocket(port):new ServerSocket(port);
   acceptor=new Thread(()->acceptLoop(),"baithak-listener");acceptor.setDaemon(true);acceptor.start();
  }
  int port(){return listening.getLocalPort();}
@@ -51,11 +53,15 @@ public final class OnlineRoomServer implements Closeable {
   void directory(Peer p)throws IOException{
    long now=System.currentTimeMillis();if(now-p.lastDirectory<1500)return;p.lastDirectory=now;
    p.send("DIR_BEGIN|");StringBuilder b=new StringBuilder("DIR");
-   for(ApprovalStore.Member m:approvals.list())if(ApprovalStore.APPROVED.equals(m.status)&&!m.id.equals(p.identity)){
+   for(ApprovalStore.Member m:approvals.list())if(ApprovalStore.APPROVED.equals(m.status)&&!m.id.equals(p.identity)&&(accountVerifier==null||approvals.friends(p.identity,m.id))){
     if(b.length()>2800){p.send(b.toString());b=new StringBuilder("DIR");}
     Peer other=active.get(m.id);b.append('|').append(m.id.substring(0,12)).append('|').append(m.name).append('|').append(other!=null&&!other.stopped?"1":"0");
    }
    if(b.length()>3)p.send(b.toString());p.send("DIR_END|");
+   if(accountVerifier!=null){
+    p.send("REQUESTS_BEGIN|");for(ApprovalStore.Member m:approvals.list())if(approvals.approved(m.id)&&"INCOMING".equals(approvals.relation(p.identity,m.id)))p.send("REQUEST|"+m.id.substring(0,12)+"|"+m.name);
+    p.send("REQUESTS_END|");
+   }
   }
   Peer find(String shortId){if(!shortId.matches("[0-9a-f]{12}"))return null;Peer found=null;for(Peer q:active.values())if(q.identity.startsWith(shortId)&&!q.stopped&&approvals.approved(q.identity)){if(found!=null)return null;found=q;}return found;}
   void roster(String code){
@@ -85,16 +91,27 @@ public final class OnlineRoomServer implements Closeable {
     switch(f[0]){
      case "PING":p.send("PONG|");break;
      case "DIRECTORY":directory(p);break;
+     case "SEARCH":
+      if(accountVerifier==null||f.length!=2||!f[1].matches("[0-9a-f]{12}"))throw new IOException("Enter the full player ID");
+      long now=System.currentTimeMillis();if(now-p.lastSearch<1800)throw new IOException("Please wait before searching again");p.lastSearch=now;
+      ApprovalStore.Member found=approvals.lookupPublic(f[1]);if(found==null||found.id.equals(p.identity)){p.send("SEARCH_NONE|"+f[1]);break;}
+      p.send("SEARCH_RESULT|"+f[1]+"|"+found.name+"|"+approvals.relation(p.identity,found.id)+"|"+found.photo);break;
+     case "FRIEND":
+      if(accountVerifier==null||f.length!=3)throw new IOException("Invalid friend request");
+      long friendNow=System.currentTimeMillis();if(friendNow-p.lastFriend<850)throw new IOException("Please wait");p.lastFriend=friendNow;
+      ApprovalStore.Member target=approvals.lookupPublic(f[2]);if(target==null)throw new IOException("Player unavailable");
+      approvals.changeFriend(p.identity,target.id,f[1]);presence();p.send("SOCIAL_NOTE|Friend action saved");break;
      case "DM":
       if(f.length!=3)throw new IOException("Invalid message");
       Peer q=find(f[1]);if(q==null||q==p)throw new IOException("Player is offline. Message not delivered.");
+      if(accountVerifier!=null&&!approvals.friends(p.identity,q.identity))throw new IOException("Accept a friend request before messaging");
       String msg=OnlineWire.text(f[2],240);if(msg.isEmpty())return;
       // No offline queue. A sender echo confirms the server accepted the live relay.
       if(!q.offer("DM|"+p.identity.substring(0,12)+"|"+p.name+"|"+msg))throw new IOException("Player disconnected. Message not delivered.");
       p.send("DM_SENT|"+q.identity.substring(0,12)+"|"+q.name+"|"+msg);break;
      case "PROFILE_GET":
       if(f.length!=2||!f[1].matches("[0-9a-f]{12}"))throw new IOException("Invalid profile");
-      for(ApprovalStore.Member member:approvals.list())if(member.id.startsWith(f[1])&&ApprovalStore.APPROVED.equals(member.status)){
+      for(ApprovalStore.Member member:approvals.list())if(member.id.startsWith(f[1])&&ApprovalStore.APPROVED.equals(member.status)&&(accountVerifier==null||approvals.friends(p.identity,member.id))){
        p.send("PROFILE|"+f[1]+"|"+member.name+"|"+member.photo);break;
       }break;
      case "PROFILE_SET":
@@ -170,7 +187,7 @@ public final class OnlineRoomServer implements Closeable {
   }
  }
  final class Peer implements Runnable{
-  Socket socket;Room room;int seat=-1;String name;volatile String identity;boolean socialMode;String voiceCode="";int voiceSeat=-1;long lastDirectory,lastProfile;
+  Socket socket;Room room;int seat=-1;String name;volatile String identity;boolean socialMode;String voiceCode="";int voiceSeat=-1;long lastDirectory,lastProfile,lastSearch,lastFriend;
   final BlockingQueue<String> outgoing=new LinkedBlockingQueue<>(256);volatile boolean stopped;
   long window=System.currentTimeMillis();int packets;
   Peer(Socket s){socket=s;}
@@ -183,8 +200,8 @@ public final class OnlineRoomServer implements Closeable {
    try{
     Reader in=OnlineWire.reader(socket);String first=OnlineWire.read(in);if(first==null)return;
     if(approvals!=null){
-     String[] auth=OnlineWire.fields(first);if(auth.length!=3||!auth[0].equals("AUTH")){send("FAIL|Private server: register and obtain admin approval");Thread.sleep(150);return;}
-     try{ApprovalStore.Member member=approvals.register(auth[1],auth[2]);identity=member.id;send("ACCESS|"+member.status);if(!member.status.equals(ApprovalStore.APPROVED)){Thread.sleep(150);return;}}catch(IOException ex){send("FAIL|Registration unavailable or invalid identity");Thread.sleep(150);return;}
+     String[] auth=OnlineWire.fields(first);if(auth.length!=3||!auth[0].equals(accountVerifier==null?"AUTH":"AUTH2")){send(accountVerifier==null?"FAIL|Private server: register and obtain admin approval":"FAIL|Sign in with a verified Baithak account");Thread.sleep(150);return;}
+     try{ApprovalStore.Member member=accountVerifier==null?approvals.register(auth[1],auth[2]):approvals.registerAccount(accountVerifier.verify(auth[1]),auth[2]);identity=member.id;send("ACCESS|"+member.status);if(!member.status.equals(ApprovalStore.APPROVED)){Thread.sleep(150);return;}}catch(IOException ex){send(accountVerifier==null?"FAIL|Registration unavailable or invalid identity":"FAIL|Verified session required; please sign in again");Thread.sleep(150);return;}
      first=OnlineWire.read(in);if(first==null)return;
     }
     try{if(first.equals("SOCIAL|"))social.connect(this);else connect(this,OnlineWire.fields(first));}catch(Exception e){send("FAIL|"+OnlineWire.text(e.getMessage()==null?"Could not join":e.getMessage(),160));Thread.sleep(150);return;}
@@ -197,7 +214,7 @@ public final class OnlineRoomServer implements Closeable {
  }
  public static void main(String[] args)throws Exception{
   boolean web=Arrays.asList(args).contains("--web");boolean tls=Arrays.asList(args).contains("--tls");String envPort=System.getenv("PORT");int port=args.length>0&&!args[0].startsWith("--")?Integer.parseInt(args[0]):web?(envPort==null?10000:Integer.parseInt(envPort)):OnlineWire.PORT;
-  boolean privateMode=web||Arrays.asList(args).contains("--private");ApprovalStore approvals=privateMode?ApprovalStore.fromEnv():null;OnlineRoomServer s=new OnlineRoomServer(port,tls,web,approvals);Runtime.getRuntime().addShutdownHook(new Thread(()->s.close()));
+  boolean privateMode=web||Arrays.asList(args).contains("--private");boolean accounts=web&&"true".equalsIgnoreCase(System.getenv("BAITHAK_ACCOUNTS_V24"));AccountVerifier verifier=accounts?SupabaseVerifier.fromEnv():null;ApprovalStore approvals=privateMode?ApprovalStore.fromEnv(accounts):null;OnlineRoomServer s=new OnlineRoomServer(port,tls,web,approvals,verifier);Runtime.getRuntime().addShutdownHook(new Thread(()->s.close()));
   System.out.println("Baithak rooms listening on "+s.port()+" "+(web?"HTTP WebSocket (use TLS-terminating proxy)":tls?"TLS":"trusted LAN/VPN only"));new CountDownLatch(1).await();
  }
 }
