@@ -10,7 +10,7 @@ final class CardMatchTest {
   for(List<Integer> hand:g.hands)for(int card:hand)check(seen.add(card),"duplicate hand card");
   for(int c:g.deck)check(seen.add(c),"duplicate stock card");
   for(int c:g.discard)check(seen.add(c),"duplicate discard");
-  if(g.mode==9&&g.waiting.size()>0)for(int c:g.table.values())check(seen.add(c),"duplicate active trick");
+  if(g.thula()&&g.waiting.size()>0)for(int c:g.table.values())check(seen.add(c),"duplicate active trick");
   for(int c:g.pot)check(seen.add(c),"duplicate bank card");
   check(seen.size()==(g.rang()?76:52),"full deck conservation: mode "+g.mode+" count "+seen.size());
  }
@@ -21,10 +21,10 @@ final class CardMatchTest {
    for(int actor:g.seats){
     String[] f=fields(g.snapshot(actor));
     check(f.length==13,"private state framing");
-    if(mode==10)check(f[7].isEmpty(),"Bank deck exposed");
+    if(g.bank())check(f[7].isEmpty(),"Bank deck exposed");
     else {Set<Integer> own=new HashSet<>();if(!f[7].isEmpty())for(String c:f[7].split(","))own.add(Integer.parseInt(c));check(own.equals(new HashSet<>(g.hands[actor])),"snapshot contains only own hand");}
    }
-   if(mode==10){int a=g.seats[0],b=g.seats[1];check(g.accept(a,"REVEAL"),"bank reveal a");check(!g.accept(a,"REVEAL"),"bank double reveal");check(g.accept(b,"REVEAL"),"bank reveal b");}
+   if(g.bank()){ArrayList<Integer> current=new ArrayList<>();for(int a:g.seats)if(g.acceptsDraw(a))current.add(a);for(int a:current){check(g.accept(a,"REVEAL"),"bank reveal");if(g.bankReady[a])check(!g.accept(a,"REVEAL"),"bank double reveal");}}
    else{
     int actor=g.turn;int enemy=g.next(actor,1);check(!g.accept(enemy,"CARD 999"),"wrong turn");
     List<Integer> legal=g.legal(actor);String cmd;
@@ -34,8 +34,8 @@ final class CardMatchTest {
    }
   }
   // Traditional Thula may cycle for a long time under random play; rules and deck are still checked.
-  if(mode!=9)check(g.done(),"card game eventually ends");
-  if(g.mode!=9||!g.done())inventory(g);
+  if(!g.thula())check(g.done(),"card game eventually ends");
+  inventory(g);
  }
  static final class Client implements Closeable {
   final Socket socket;final Reader in;final BufferedWriter out;
@@ -58,7 +58,7 @@ final class CardMatchTest {
  }
  public static void main(String[] args)throws Exception{
   CardMatch first=new CardMatch(9,new Random(1));check(first.legal(first.turn).equals(Arrays.asList(12)),"Thula opens ace of spades");
-  for(int mode:new int[]{9,10,11,12})for(int seed=0;seed<4;seed++)simulation(mode,seed);
+  for(int mode:new int[]{9,10,11,12,22,23,24,25,26,27,28,29})for(int seed=0;seed<4;seed++)simulation(mode,seed);
   network();System.out.println("CardMatchTest passed: traditional Thula, Bank, Rang Rush 2/4, private hands, legal turns and compatibility.");
  }
 }

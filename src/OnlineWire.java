@@ -8,18 +8,32 @@ import java.util.*;
 
 final class OnlineWire {
  static final int PORT=38571, MAX_LINE=4096;
- static final String[] MODES={"Ludo Classic 1v1","Ludo Classic 4 players","Ludo Quick 1v1","Ludo Quick 4 players","Jackaroo 1v1","Jackaroo 2v2","Checkers 1v1","Chess 1v1","Ludo 2v2","Thula 4 players","Bank 1v1","Rang Rush 1v1","Rang Rush 4 players"};
- static final int[] SELECTABLE={0,8,4,5,6,7,9,10,11,12};
- static final String[] SELECTABLE_NAMES={"Ludo 1v1","Ludo 2v2","Jackaroo 1v1","Jackaroo 2v2","Checkers 1v1","Chess 1v1","Thula 4 players","Bank 1v1","Rang Rush 1v1","Rang Rush 4 players"};
+ static final String[] MODES={"Ludo Classic 1v1","Ludo Classic 4 players","Ludo Quick 1v1","Ludo Quick 4 players","Jackaroo 1v1","Jackaroo 2v2","Checkers 1v1","Chess 1v1","Ludo 2v2","Thula 4 players","Bank 1v1","Rang Rush 1v1","Rang Rush 4 players",
+ "Ludo 3 players","Jackaroo 3 players","Jackaroo 4 players","Checkers 2v2","Checkers 3 players","Checkers 4 players","Chess 2v2","Chess 3 players","Chess 4 players","Thula 1v1","Thula 2v2","Thula 3 players","Bank 2v2","Bank 3 players","Bank 4 players","Rang Rush 2v2","Rang Rush 3 players"};
+ static final String[] GAME_NAMES={"Ludo","Jackaroo","Checkers","Chess","Thula","Bank","Rang Rush"};
+ static final String[] PLAYER_MODES={"1v1","2v2","3 players","4 players"};
+ static final int[][] GAME_MODES={{0,8,13,1},{4,5,14,15},{6,16,17,18},{7,19,20,21},{22,23,24,9},{10,25,26,27},{11,28,29,12}};
+ static final int[] SELECTABLE={0,8,13,1,4,5,14,15,6,16,17,18,7,19,20,21,22,23,24,9,10,25,26,27,11,28,29,12};
+ static final String[] SELECTABLE_NAMES=selectableNames();
+ static String[] selectableNames(){String[] out=new String[SELECTABLE.length];for(int i=0;i<out.length;i++)out[i]=MODES[SELECTABLE[i]];return out;}
  static boolean ludoTeam(int m){return m==8;}
- static boolean team(int m){return m==5||m==8;}
+ static boolean team(int m){return m==5||m==8||m==16||m==19||m==23||m==25||m==28;}
  static boolean quick(int m){return m==2||m==3;}
  static boolean validMode(int n){return n>=0&&n<MODES.length;}
- static boolean ludo(int m){return (m>=0&&m<4)||m==8;}
- static boolean jack(int m){return m==4||m==5;}
- static boolean cards(int m){return m>=9&&m<=12;}
- static boolean four(int m){return m==1||m==3||m==5||m==8||m==9||m==12;}
- static int[] seats(int m){return four(m)?new int[]{0,3,2,1}:new int[]{0,2};}
+ static boolean ludo(int m){return (m>=0&&m<4)||m==8||m==13;}
+ static boolean jack(int m){return m==4||m==5||m==14||m==15;}
+ static boolean thula(int m){return m==9||m>=22&&m<=24;}
+ static boolean bank(int m){return m==10||m>=25&&m<=27;}
+ static boolean rang(int m){return m==11||m==12||m==28||m==29;}
+ static boolean cards(int m){return thula(m)||bank(m)||rang(m);}
+ static boolean arena(int m){return m>=16&&m<=21;}
+ static boolean arenaChess(int m){return m>=19&&m<=21;}
+ static boolean three(int m){return m==13||m==14||m==17||m==20||m==24||m==26||m==29;}
+ static boolean four(int m){return m==1||m==3||m==9||m==12||m==15||m==18||m==21||m==27||team(m);}
+ static int[] seats(int m){return four(m)?new int[]{0,3,2,1}:three(m)?new int[]{0,3,2}:new int[]{0,2};}
+ static String format(int m){return team(m)?"2v2":three(m)?"3 players":four(m)?"4 players":"1v1";}
+ static boolean newProtocol(int m){return m==1||m>=13;}
+ static boolean allied(int m,int a,int b){return a==b||team(m)&&((a-b)&1)==0;}
  static String text(String s,int max){s=s.replace('|',' ').replaceAll("[\\p{Cntrl}]"," ").trim();return s.length()>max?s.substring(0,max):s;}
  static String name(String s){s=text(s,18);return s.isEmpty()?"Player":s;}
  static String[] fields(String s){return s.split("\\|",-1);}
