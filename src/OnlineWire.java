@@ -8,16 +8,17 @@ import java.util.*;
 
 final class OnlineWire {
  static final int PORT=38571, MAX_LINE=4096;
- static final String[] MODES={"Ludo Classic 1v1","Ludo Classic 4 players","Ludo Quick 1v1","Ludo Quick 4 players","Jackaroo 1v1","Jackaroo 2v2","Checkers 1v1","Chess 1v1","Ludo 2v2"};
- static final int[] SELECTABLE={0,8,4,5,6,7};
- static final String[] SELECTABLE_NAMES={"Ludo 1v1","Ludo 2v2","Jackaroo 1v1","Jackaroo 2v2","Checkers 1v1","Chess 1v1"};
+ static final String[] MODES={"Ludo Classic 1v1","Ludo Classic 4 players","Ludo Quick 1v1","Ludo Quick 4 players","Jackaroo 1v1","Jackaroo 2v2","Checkers 1v1","Chess 1v1","Ludo 2v2","Thula 4 players","Bank 1v1","Rang Rush 1v1","Rang Rush 4 players"};
+ static final int[] SELECTABLE={0,8,4,5,6,7,9,10,11,12};
+ static final String[] SELECTABLE_NAMES={"Ludo 1v1","Ludo 2v2","Jackaroo 1v1","Jackaroo 2v2","Checkers 1v1","Chess 1v1","Thula 4 players","Bank 1v1","Rang Rush 1v1","Rang Rush 4 players"};
  static boolean ludoTeam(int m){return m==8;}
  static boolean team(int m){return m==5||m==8;}
  static boolean quick(int m){return m==2||m==3;}
  static boolean validMode(int n){return n>=0&&n<MODES.length;}
  static boolean ludo(int m){return (m>=0&&m<4)||m==8;}
  static boolean jack(int m){return m==4||m==5;}
- static boolean four(int m){return m==1||m==3||m==5||m==8;}
+ static boolean cards(int m){return m>=9&&m<=12;}
+ static boolean four(int m){return m==1||m==3||m==5||m==8||m==9||m==12;}
  static int[] seats(int m){return four(m)?new int[]{0,3,2,1}:new int[]{0,2};}
  static String text(String s,int max){s=s.replace('|',' ').replaceAll("[\\p{Cntrl}]"," ").trim();return s.length()>max?s.substring(0,max):s;}
  static String name(String s){s=text(s,18);return s.isEmpty()?"Player":s;}
@@ -48,3 +49,4 @@ final class OnlineWire {
  static String b64(byte[] bytes,int count){String a="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";StringBuilder b=new StringBuilder();for(int i=0;i<count;i+=3){int n=(bytes[i]&255)<<16;boolean two=i+1<count,three=i+2<count;if(two)n|=(bytes[i+1]&255)<<8;if(three)n|=bytes[i+2]&255;b.append(a.charAt(n>>18&63)).append(a.charAt(n>>12&63)).append(two?a.charAt(n>>6&63):'=').append(three?a.charAt(n&63):'=');}return b.toString();}
  static byte[] unb64(String s){String a="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";if(s.length()%4!=0||s.length()>4096)return new byte[0];ByteArrayOutputStream b=new ByteArrayOutputStream();for(int i=0;i<s.length();i+=4){int x=a.indexOf(s.charAt(i)),y=a.indexOf(s.charAt(i+1)),z=a.indexOf(s.charAt(i+2)),w=a.indexOf(s.charAt(i+3));if(x<0||y<0)return new byte[0];b.write(x<<2|y>>4);if(z>=0)b.write(y<<4|z>>2);if(w>=0&&z>=0)b.write(z<<6|w);}return b.toByteArray();}
 }
+
