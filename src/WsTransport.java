@@ -56,6 +56,7 @@ final class WsTransport extends Socket {
   InputStream in=new BufferedInputStream(s.getInputStream());OutputStream out=s.getOutputStream();
   String req=line(in);Map<String,String> h=headers(in);String[] parts=req.split(" ");
   if(parts.length==3&&ApprovalHttp.handle(parts[0],parts[1],h,in,out,server))return null;
+  if(parts.length==3&&ProfileHttp.handle(parts[0],parts[1],h,in,out,server))return null;
   if(parts.length!=3||!parts[0].equals("GET")){http(out,"HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");return null;}
   if(parts[1].equals("/auth-config")){
    if(server.accountVerifier instanceof SupabaseVerifier)ApprovalHttp.send(out,200,"application/json",((SupabaseVerifier)server.accountVerifier).config());
