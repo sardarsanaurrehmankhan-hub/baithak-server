@@ -25,10 +25,10 @@ public final class OnlineRoomServer implements Closeable {
   if(f.length!=3)throw new IOException("Invalid join request");
   if(approvals!=null){if(!approvals.approved(p.identity))throw new IOException("Admin approval required");for(Peer other:peers)if(other!=p&&!other.stopped&&other.room!=null&&Objects.equals(other.identity,p.identity))throw new IOException("This player is already in a room");}
   Room r;
-  if(f[0].equals("CREATE")){
-   int m=Integer.parseInt(f[1]);if(!OnlineWire.validMode(m)||rooms.size()>=48)throw new IOException("Invalid mode or server full");
+  if(f[0].equals("CREATE")||f[0].equals("CREATE2")){
+   int m=Integer.parseInt(f[1]);if(!OnlineWire.validMode(m)||rooms.size()>=48||OnlineWire.cards(m)&&!f[0].equals("CREATE2"))throw new IOException("Invalid mode or server full");
    String code;do{code=OnlineWire.code(rng);}while(rooms.containsKey(code));r=new Room(code,m);rooms.put(code,r);
-  }else if(f[0].equals("JOIN")){r=rooms.get(f[1].toUpperCase(Locale.ROOT));if(r==null)throw new IOException("Room not found");}
+  }else if(f[0].equals("JOIN")||f[0].equals("JOIN2")){r=rooms.get(f[1].toUpperCase(Locale.ROOT));if(r==null)throw new IOException("Room not found");if(OnlineWire.cards(r.mode)&&!f[0].equals("JOIN2"))throw new IOException("Update Baithak to join a card game");}
   else throw new IOException("Invalid request");
   r.join(p,approvals==null?OnlineWire.name(f[2]):approvals.get(p.identity).name);
  }
@@ -150,17 +150,20 @@ public final class OnlineRoomServer implements Closeable {
  @Override public void close(){closed=true;try{listening.close();}catch(IOException ignored){}ArrayList<Peer> copy;synchronized(this){copy=new ArrayList<>(peers);}for(Peer p:copy)p.shutdown();}
  final class Room{
   final String code;final int mode;final int[] seats;final Map<Integer,Peer> members=new LinkedHashMap<>();
-  OnlineEngine engine;boolean ended=false,locked=false;int owner=-1;long seed;int seq;
+  OnlineEngine engine;CardMatch cards;boolean ended=false,locked=false;int owner=-1;long seed;int seq;
   Room(String c,int m){code=c;mode=m;seats=OnlineWire.seats(m);}
   synchronized void join(Peer p,String n)throws IOException{
    if(locked)throw new IOException("Private room is locked");
-   if(engine!=null||ended||members.size()>=seats.length)throw new IOException("Room already started or full");
+   if(active()||ended||members.size()>=seats.length)throw new IOException("Room already started or full");
    for(int seat:seats)if(!members.containsKey(seat)){p.seat=seat;break;}
    p.room=this;p.name=n;members.put(p.seat,p);if(owner<0)owner=p.seat;p.send("WELCOME|"+code+"|"+mode+"|"+p.seat);
    roster();lockStatus();
    if(approvals!=null)for(Peer member:members.values()){ApprovalStore.Member profile=approvals.get(member.identity);if(profile!=null)broadcast("AVATAR|"+member.seat+"|"+profile.photo);}
-   if(members.size()==seats.length){seed=rng.nextLong();engine=new OnlineEngine(mode,seed);broadcast("START|"+seed);}
+   if(members.size()==seats.length){if(OnlineWire.cards(mode)){cards=new CardMatch(mode,rng);broadcast("START|0");cardStates();}else{seed=rng.nextLong();engine=new OnlineEngine(mode,seed);broadcast("START|"+seed);}}
   }
+  boolean active(){return engine!=null||cards!=null;}
+  boolean done(){return cards!=null?cards.done():engine!=null&&engine.done();}
+  void cardStates(){for(Peer member:members.values())member.send(cards.snapshot(member.seat));}
   void roster(){StringBuilder b=new StringBuilder("ROSTER");for(int s:seats){Peer p=members.get(s);if(p!=null)b.append('|').append(s).append('|').append(p.name);}broadcast(b.toString());}
   void lockStatus(){broadcast("ROOM_LOCK|"+owner+"|"+(locked?"1":"0"));}
   void broadcast(String s){for(Peer p:members.values())p.send(s);}
@@ -169,21 +172,22 @@ public final class OnlineRoomServer implements Closeable {
    if(approvals!=null&&!approvals.approved(p.identity)){p.shutdown();return;}
    if(f[0].equals("PING")){p.send("PONG|");return;}
    if(f[0].equals("LOCK")){
-    if(engine!=null||ended||p.seat!=owner||!f[1].matches("[01]")){p.send("ROOM_NOTE|Only the waiting room owner can lock/unlock");return;}
+    if(active()||ended||p.seat!=owner||!f[1].matches("[01]")){p.send("ROOM_NOTE|Only the waiting room owner can lock/unlock");return;}
     locked=f[1].equals("1");lockStatus();return;
    }
    if(f[0].equals("PLAY")){
-    if(engine==null||ended){p.send("ERROR|Match not active");return;}
+    if(!active()||ended){p.send("ERROR|Match not active");return;}
+    if(cards!=null){if(!cards.accept(p.seat,f[1])){p.send("CARD_NOTE|Move not allowed. Try a legal card.");p.send(cards.snapshot(p.seat));return;}cardStates();return;}
     String accepted=engine.accept(p.seat,f[1]);
     if(accepted==null){p.send("ERROR|Illegal move or wrong turn");return;}
     broadcast("ACTION|"+(++seq)+"|"+p.seat+"|"+accepted);
    }else if(f[0].equals("CHAT")){String s=OnlineWire.text(f[1],240);if(!s.isEmpty())broadcast("CHAT|"+p.seat+"|"+s);}
-   else if(f[0].equals("VOICE")&&engine!=null&&!ended&&f[1].length()<=1600){for(Peer other:members.values())if(other!=p)other.send("VOICE|"+p.seat+"|"+f[1]);}
+   else if(f[0].equals("VOICE")&&active()&&!ended&&f[1].length()<=1600){for(Peer other:members.values())if(other!=p)other.send("VOICE|"+p.seat+"|"+f[1]);}
   }
   synchronized void leave(Peer p){
    if(members.remove(p.seat)!=p)return;
-   if(engine!=null&&!engine.done()&&!ended){ended=true;broadcast("END|"+p.seat+"|"+p.name+" left the match");}
-   else if(engine==null){if(p.seat==owner){owner=members.isEmpty()?-1:members.keySet().iterator().next();locked=false;}roster();lockStatus();}
+   if(active()&&!done()&&!ended){ended=true;broadcast("END|"+p.seat+"|"+p.name+" left the match");}
+   else if(!active()){if(p.seat==owner){owner=members.isEmpty()?-1:members.keySet().iterator().next();locked=false;}roster();lockStatus();}
   }
  }
  final class Peer implements Runnable{
@@ -218,3 +222,4 @@ public final class OnlineRoomServer implements Closeable {
   System.out.println("Baithak rooms listening on "+s.port()+" "+(web?"HTTP WebSocket (use TLS-terminating proxy)":tls?"TLS":"trusted LAN/VPN only"));new CountDownLatch(1).await();
  }
 }
+
