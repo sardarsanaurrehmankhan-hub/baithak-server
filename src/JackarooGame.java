@@ -22,11 +22,14 @@ final class JackarooGame {
   Move(int c,Step a,Step b,int[] mid,int[] end){card=c;first=a;second=b;middle=mid;after=end;}
  }
  JackarooGame(boolean team,int difficulty,long seed){
-  this.team=team;this.difficulty=difficulty;rng=new Random(seed);seats=team?new int[]{0,3,2,1}:new int[]{0,2};
+  this(team,difficulty,seed,team?new int[]{0,3,2,1}:new int[]{0,2});
+ }
+ JackarooGame(boolean team,int difficulty,long seed,int[] seats){
+  this.team=team;this.difficulty=difficulty;rng=new Random(seed);this.seats=seats.clone();
   Arrays.fill(pos,YARD);for(int s=0;s<4;s++)hands[s]=new ArrayList<>();deal();
  }
- boolean active(int s){return team||s==0||s==2;}
- int next(int s){return (s+(team?3:2))%4;}
+ boolean active(int s){for(int a:seats)if(a==s)return true;return false;}
+ int next(int s){for(int i=0;i<seats.length;i++)if(seats[i]==s)return seats[(i+1)%seats.length];return seats[0];}
  int count(int s){return count(pos,s);}
  static int count(int[] p,int s){int n=0;for(int i=s*4;i<s*4+4;i++)if(p[i]>=HOME)n++;return n;}
  boolean hasFieldMarble(int owner){for(int i=owner*4;i<owner*4+4;i++)if(pos[i]>=0&&pos[i]<HOME)return true;return false;}
@@ -159,7 +162,7 @@ final class JackarooGame {
   if(skipped){forcedDiscard=-1;last=NAMES[player]+" discarded "+face(m.card)+suitMark(m.card)+" · DISCARD";}
   if(m.first.type==BURN){forcedDiscard=next(player);turn=forcedDiscard;return;}
   if(team){if(count(0)+count(2)==8)winner=0;else if(count(1)+count(3)==8)winner=1;}
-  else if(count(0)==4)winner=0;else if(count(2)==4)winner=2;
+  else for(int s:seats)if(count(s)==4){winner=s;break;}
   if(winner>=0)return;
   for(int n=0;n<seats.length;n++){turn=next(turn);if(!hands[turn].isEmpty())return;}
   dealer=skipped?next(player):next(dealer);round++;deal();

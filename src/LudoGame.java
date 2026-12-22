@@ -22,15 +22,15 @@ final class LudoGame {
  LudoGame(int bots){this(bots,false);}
  LudoGame(int bots,boolean quick){this(bots,quick,false);}
  LudoGame(int bots,boolean quick,boolean team){
-  if(bots!=1&&bots!=3)throw new IllegalArgumentException("Choose one or three bots");
-  this.bots=bots;this.quick=quick;this.team=team&&bots==3;goal=quick?2:4;active=new boolean[]{true,bots==3,true,bots==3};
+  if(bots<1||bots>3)throw new IllegalArgumentException("Choose one or three bots");
+  this.bots=bots;this.quick=quick;this.team=team&&bots==3;goal=quick?2:4;active=new boolean[]{true,bots==3,true,bots>=2};
   for(int[] a:pieces)Arrays.fill(a,-1);
   if(quick)for(int i=0;i<4;i++)if(active(i))pieces[i][0]=0;
  }
  boolean allied(int a,int b){return a==b||team&&((a-b)&1)==0;}
  boolean won(int seat){return winner>=0&&allied(winner,seat);}
  boolean active(int player){return player>=0&&player<4&&active[player];}
- int activeMask(){return bots==1?5:15;}
+ int activeMask(){return bots==1?5:bots==2?13:15;}
  static int track(int player,int progress){return progress<0||progress>50?-1:(START[player]+progress)%52;}
  static boolean safe(int square){if(square<0)return false;for(int start:START)if(square==start||square==(start+8)%52)return true;return false;}
  static float gx(int player,int piece,int progress){

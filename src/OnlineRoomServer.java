@@ -25,10 +25,10 @@ public final class OnlineRoomServer implements Closeable {
   if(f.length!=3)throw new IOException("Invalid join request");
   if(approvals!=null){if(!approvals.approved(p.identity))throw new IOException("Admin approval required");for(Peer other:peers)if(other!=p&&!other.stopped&&other.room!=null&&Objects.equals(other.identity,p.identity))throw new IOException("This player is already in a room");}
   Room r;
-  if(f[0].equals("CREATE")||f[0].equals("CREATE2")){
-   int m=Integer.parseInt(f[1]);if(!OnlineWire.validMode(m)||rooms.size()>=48||OnlineWire.cards(m)&&!f[0].equals("CREATE2"))throw new IOException("Invalid mode or server full");
+  if(f[0].equals("CREATE")||f[0].equals("CREATE2")||f[0].equals("CREATE3")){
+   int m=Integer.parseInt(f[1]);if(!OnlineWire.validMode(m)||rooms.size()>=48||(OnlineWire.newProtocol(m)&&!f[0].equals("CREATE3")||OnlineWire.cards(m)&&f[0].equals("CREATE")))throw new IOException("Invalid mode or server full");
    String code;do{code=OnlineWire.code(rng);}while(rooms.containsKey(code));r=new Room(code,m);rooms.put(code,r);
-  }else if(f[0].equals("JOIN")||f[0].equals("JOIN2")){r=rooms.get(f[1].toUpperCase(Locale.ROOT));if(r==null)throw new IOException("Room not found");if(OnlineWire.cards(r.mode)&&!f[0].equals("JOIN2"))throw new IOException("Update Baithak to join a card game");}
+  }else if(f[0].equals("JOIN")||f[0].equals("JOIN2")||f[0].equals("JOIN3")){r=rooms.get(f[1].toUpperCase(Locale.ROOT));if(r==null)throw new IOException("Room not found");if(OnlineWire.newProtocol(r.mode)&&!f[0].equals("JOIN3")||OnlineWire.cards(r.mode)&&f[0].equals("JOIN"))throw new IOException("Update Baithak to join this game");}
   else throw new IOException("Invalid request");
   r.join(p,approvals==null?OnlineWire.name(f[2]):approvals.get(p.identity).name);
  }

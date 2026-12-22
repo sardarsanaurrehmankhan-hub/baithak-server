@@ -28,17 +28,22 @@ final class CardMatch {
   if(rang()){
    for(int slot=0;slot<6;slot++)for(int s:seats)hands[s].add(shuffled.remove(shuffled.size()-1));
    for(int i=shuffled.size()-1;i>=0;i--)if(rangRank(shuffled.get(i))<=8){top=shuffled.remove(i);break;}
-   for(int c:shuffled)deck.add(c);discard.add(top);turn=seats[0];note="Match the color or symbol. First empty hand wins.";
+   for(int c:shuffled)deck.add(c);discard.add(top);turn=seats[0];note="Match the color or symbol. Clear your hand to win (both teammates in team mode).";
   }else{
    for(int i=0;i<shuffled.size();i++)hands[seats[i%seats.length]].add(shuffled.get(i));
-   if(mode==BANK){turn=-1;note="Both players tap Reveal to turn over a card.";}
+   if(bank()){turn=-1;note="All players with cards tap Reveal to turn over a card.";}
    else{
     for(int s:seats){Collections.sort(hands[s]);if(hands[s].contains(12))turn=s;}
     beginTrick(turn);note="Ace of spades opens the first trick.";
    }
   }
  }
- boolean rang(){return mode==RANG_TWO||mode==RANG_FOUR;}
+ boolean rang(){return OnlineWire.rang(mode);}
+ boolean bank(){return OnlineWire.bank(mode);}
+ boolean thula(){return OnlineWire.thula(mode);}
+ boolean team(){return OnlineWire.team(mode);}
+ int nextRang(int s){for(int i=0;i<seats.length;i++){s=next(s,direction);if(!hands[s].isEmpty())return s;}return -1;}
+ boolean clearedTeam(int s){return hands[s].isEmpty()&&(!team()||hands[(s+2)%4].isEmpty());}
  boolean done(){return winner!=-1;}
  static int suit(int c){return c/13;}
  static int rank(int c){return c%13+2;}
@@ -51,7 +56,7 @@ final class CardMatch {
  void beginTrick(int s){table.clear();waiting.clear();leadSuit=-1;turn=s;for(int a:seats)if(!hands[a].isEmpty())waiting.add(a);}
  boolean matches(int card){return rangColor(card)==rangColor(top)||rangRank(card)==rangRank(top);}
  List<Integer> legal(int actor){
-  ArrayList<Integer> list=new ArrayList<>();if(done()||actor!=turn||mode==BANK||!seat(actor))return list;
+  ArrayList<Integer> list=new ArrayList<>();if(done()||actor!=turn||bank()||!seat(actor))return list;
   if(rang()){for(int c:hands[actor])if(matches(c))list.add(c);return list;}
   if(rounds==0&&table.isEmpty()){if(hands[actor].contains(12))list.add(12);return list;}
   if(leadSuit<0){list.addAll(hands[actor]);return list;}
@@ -59,13 +64,13 @@ final class CardMatch {
   if(list.isEmpty())list.addAll(hands[actor]);return list;
  }
  boolean switchAvailable(int actor){return rang()&&!done()&&actor==turn&&!switchUsed[actor];}
- boolean acceptsDraw(int actor){return !done()&&seat(actor)&&(mode==BANK?!bankReady[actor]:rang()&&actor==turn);}
+ boolean acceptsDraw(int actor){return !done()&&seat(actor)&&(bank()?!bankReady[actor]&&!hands[actor].isEmpty():rang()&&actor==turn);}
  boolean accept(int actor,String cmd){
   if(done()||!seat(actor)||cmd==null)return false;
-  if(mode==BANK){
-   if(!cmd.equals("REVEAL")||bankReady[actor])return false;
-   bankReady[actor]=true;note="Waiting for both players to reveal.";
-   if(bankReady[seats[0]]&&bankReady[seats[1]])revealBank();
+  if(bank()){
+   if(!cmd.equals("REVEAL")||!acceptsDraw(actor))return false;
+   bankReady[actor]=true;note="Waiting for all remaining players to reveal.";
+   boolean ready=true;for(int s:seats)if(!hands[s].isEmpty()&&!bankReady[s])ready=false;if(ready)revealBank();
    revision++;return true;
   }
   if(actor!=turn)return false;
@@ -73,7 +78,7 @@ final class CardMatch {
    Integer c=take();if(c!=null)hands[actor].add(c);
    note=c==null?"No draw cards left. Turn passed.":"Card drawn. Next player's turn.";
    if(c==null){boolean any=false;for(int s:seats)for(int card:hands[s])if(matches(card)||(!switchUsed[s]&&rangRank(card)<=8))any=true;if(!any){winner=-2;note="No remaining legal moves. Draw.";}}
-   turn=next(actor,direction);echo=false;revision++;return true;
+   turn=nextRang(actor);echo=false;revision++;return true;
   }
   String[] f=cmd.split(" ");if(f.length!=2||(!f[0].equals("CARD")&&!f[0].equals("SWITCH")))return false;
   int card;try{card=Integer.parseInt(f[1]);}catch(NumberFormatException e){return false;}
@@ -95,14 +100,14 @@ final class CardMatch {
  void playRang(int actor,int card,boolean switched){
   top=card;discard.add(card);table.clear();table.put(actor,card);
   int r=rangRank(card);
-  if(hands[actor].isEmpty()){winner=actor;note="Hand cleared — match complete.";return;}
-  if(switched){note="Color Switch used.";echo=false;turn=next(actor,direction);return;}
-  if(r==9&&!echo){echo=true;turn=actor;note="Echo: play one more matching card or draw.";return;}
+  if(clearedTeam(actor)){winner=actor;note="Hand cleared — match complete.";return;}
+  if(switched){note="Color Switch used.";echo=false;turn=nextRang(actor);return;}
+  if(r==9&&!echo&&!hands[actor].isEmpty()){echo=true;turn=actor;note="Echo: play one more matching card or draw.";return;}
   echo=false;
   if(r==10){direction=-direction;note="Pivot: play direction reversed.";}
-  else if(r==11){int other=next(actor,direction);Integer extra=take();if(extra!=null)hands[other].add(extra);note=extra!=null?"Pulse: next player receives one card.":"Pulse played; stock exhausted.";}
+  else if(r==11){int other=nextRang(actor);Integer extra=take();if(extra!=null)hands[other].add(extra);note=extra!=null?"Pulse: next player receives one card.":"Pulse played; stock exhausted.";}
   else note="Card played.";
-  turn=next(actor,direction);
+  turn=nextRang(actor);
  }
  void playThula(int actor,int card){
   boolean opening=table.isEmpty();
@@ -116,7 +121,8 @@ final class CardMatch {
    for(int s:seats)Collections.sort(hands[s]);
    if(firstOut<0)for(int s:seats)if(hands[s].isEmpty()){firstOut=s;break;}
    rounds++;int count=active();
-   if(count<=1){for(int s:seats)if(!hands[s].isEmpty())loser=s;winner=firstOut>=0?firstOut:-2;note="Round complete.";turn=-1;return;}
+   if(team()){for(int s:seats)if(clearedTeam(s)){winner=s;waiting.clear();note="Both teammates cleared their hands.";turn=-1;return;}}
+   if(count<=1){for(int s:seats)if(!hands[s].isEmpty())loser=s;winner=firstOut>=0?firstOut:-2;waiting.clear();note="Round complete.";turn=-1;return;}
    int newLead=hands[highest].isEmpty()?nextActive(highest):highest;
    // Keep the previous trick on screen until the next lead is played.
    lastTable=new LinkedHashMap<>(table);
@@ -127,38 +133,43 @@ final class CardMatch {
  }
  LinkedHashMap<Integer,Integer> lastTable=new LinkedHashMap<>();
  void revealBank(){
-  int a=seats[0],b=seats[1];
-  bankReady[a]=bankReady[b]=false;
-  table.clear();
-  if(hands[a].isEmpty()||hands[b].isEmpty()){finishBank();return;}
-  int x=hands[a].remove(0),y=hands[b].remove(0);table.put(a,x);table.put(b,y);pot.add(x);pot.add(y);rounds++;
-  if(rank(x)==rank(y)){
-   war=true;note="Equal rank! Both put up to three cards into the bank.";
-   if(hands[a].isEmpty()||hands[b].isEmpty()){finishBank();return;}
-   for(int s:seats)for(int i=0;i<3&&hands[s].size()>1;i++)pot.add(hands[s].remove(0));
-  }else{
-   int w=rank(x)>rank(y)?a:b;
-   Collections.shuffle(pot,random);hands[w].addAll(pot);pot.clear();war=false;note="Higher card takes the bank.";
-   if(hands[a].isEmpty()||hands[b].isEmpty())finishBank();
+  Arrays.fill(bankReady,false);table.clear();
+  int best=-1,leader=-1,tied=0;
+  for(int s:seats)if(!hands[s].isEmpty()){
+   int c=hands[s].remove(0);table.put(s,c);pot.add(c);
+   int r=rank(c);if(r>best){best=r;leader=s;tied=1;}else if(r==best)tied++;
   }
-  if(!done()&&rounds>=300){int cmp=Integer.compare(hands[a].size(),hands[b].size());winner=cmp>0?a:cmp<0?b:-2;note="300 reveals reached — largest deck wins.";}
+  rounds++;
+  if(leader<0){finishBank();return;}
+  if(tied>1){
+   war=true;note="Equal highest cards! All remaining players add up to three hidden cards.";
+   for(int s:seats)for(int i=0;i<3&&hands[s].size()>1;i++)pot.add(hands[s].remove(0));
+   if(active()<=1){if(active()==1){for(int s:seats)if(!hands[s].isEmpty())leader=s;}else{winner=-2;note="All decks exhausted. Draw.";return;}hands[leader].addAll(pot);pot.clear();}
+  }else{
+   Collections.shuffle(pot,random);hands[leader].addAll(pot);pot.clear();war=false;note="Highest card takes the bank.";
+  }
+  finishBank();
+  if(!done()&&rounds>=300){int topCount=-1,who=-2;for(int s:seats){if(team()&&(s>1))continue;int score=hands[s].size()+(team()?hands[(s+2)%4].size():0);if(score>topCount){topCount=score;who=s;}else if(score==topCount)who=-2;}winner=who;note="300 reveals reached — largest deck wins.";}
  }
  void finishBank(){
-  int a=seats[0],b=seats[1];
-  if(hands[a].isEmpty()&&hands[b].isEmpty()){winner=-2;note="Both decks exhausted. Draw.";}
-  else{winner=hands[a].isEmpty()?b:a;hands[winner].addAll(pot);pot.clear();note="One player collected the bank.";}
+  int first=-1;for(int s:seats)if(!hands[s].isEmpty()){
+   if(first<0)first=s;else if(!OnlineWire.allied(mode,first,s))return;
+  }
+  winner=first<0?-2:first;
+  if(first>=0){hands[first].addAll(pot);pot.clear();note=team()?"One team collected the bank.":"One player collected the bank.";}
+  else note="All decks exhausted. Draw.";
  }
  static String csv(Collection<Integer> vals){StringBuilder b=new StringBuilder();for(int v:vals){if(b.length()>0)b.append(',');b.append(v);}return b.toString();}
  String display(){
-  Map<Integer,Integer> shown=mode==THULA&&table.isEmpty()?lastTable:table;
+  Map<Integer,Integer> shown=thula()&&table.isEmpty()?lastTable:table;
   if(rang())return "0:"+top;
   StringBuilder b=new StringBuilder();for(Map.Entry<Integer,Integer> e:shown.entrySet()){if(b.length()>0)b.append(',');b.append(e.getKey()).append(':').append(e.getValue());}return b.toString();
  }
  String snapshot(int actor){
   if(!seat(actor))throw new IllegalArgumentException("Seat");
   ArrayList<Integer> counts=new ArrayList<>();for(int i=0;i<4;i++)counts.add(seat(i)?hands[i].size():-1);
-  ArrayList<Integer> sorted=new ArrayList<>();if(mode!=BANK)sorted.addAll(hands[actor]);
+  ArrayList<Integer> sorted=new ArrayList<>();if(!bank())sorted.addAll(hands[actor]);
   Collections.sort(sorted);
-  return "CARD_STATE|"+revision+"|"+turn+"|"+winner+"|"+loser+"|"+csv(counts)+"|"+display()+"|"+csv(sorted)+"|"+csv(legal(actor))+"|"+(acceptsDraw(actor)?1:0)+"|"+(switchAvailable(actor)?1:0)+"|"+(rang()?deck.size():mode==BANK?pot.size():discard.size())+"|"+note;
+  return "CARD_STATE|"+revision+"|"+turn+"|"+winner+"|"+loser+"|"+csv(counts)+"|"+display()+"|"+csv(sorted)+"|"+csv(legal(actor))+"|"+(acceptsDraw(actor)?1:0)+"|"+(switchAvailable(actor)?1:0)+"|"+(rang()?deck.size():bank()?pot.size():discard.size())+"|"+note;
  }
 }
